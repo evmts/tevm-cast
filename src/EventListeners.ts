@@ -1,5 +1,6 @@
 import type { TevmNode } from "tevm";
 import type { Nodes} from "./Nodes";
+import { HelpText } from "./HelpText";
 import type { Html } from "./Html";
 import type { CommandRunner } from "./CommandRunner";
 import type { Storage } from "./Storage";
@@ -27,7 +28,7 @@ export class EventListeners {
     /**
      * Adds all event listeners to the application.
      * This method sets up listeners for network selection, RPC URL changes,
-     * help icon clicks, command execution, history selection, and output copying.
+     * help icon clicks, command execution and history selection.
      */
     public readonly addEventListeners = () => {
         const { nodes, storage, html, runner } = this
@@ -43,6 +44,7 @@ export class EventListeners {
                 return;
             }
             html.networkInfo.style.display = 'table';
+            html.networkStatus.textContent = 'Connected';
             html.rpcUrlDiv.style.display = 'block';
             html.chainIdCell.textContent = chainId.toLocaleString();
             html.baseFeeCell.textContent =
@@ -63,35 +65,34 @@ export class EventListeners {
             const requestId = ++latestRequestId;
             const newNetwork = html.networkSelect.value as SupportedNetwork;
             nodes.network = newNetwork;
+            html.networkInfo.style.display = 'none';
+            html.rpcField.hidden = !newNetwork || newNetwork === 'tevmDefault';
+            html.networkStatus.textContent = newNetwork ? 'Connecting…' : '';
             if (!html.networkSelect.value) {
                 html.networkInfo.style.display = 'none';
                 html.rpcUrlDiv.style.display = 'none';
                 return;
             }
 
-            const url = await storage.getStoredUrl(newNetwork);
-            if (requestId !== latestRequestId) {
-                return;
-            }
-            html.rpcUrlDiv.value = url;
-            html.rpcUrlDiv.style.display = 'block';
-
             try {
+                const url = newNetwork === 'tevmDefault' ? '' : await storage.getStoredUrl(newNetwork);
+                if (requestId !== latestRequestId) return;
+                html.rpcUrlDiv.value = url;
+                html.rpcUrlDiv.style.display = 'block';
                 const { node } = await nodes[newNetwork]();
                 await node.ready();
                 if (requestId !== latestRequestId) {
                     return;
                 }
                 await updateNetworkInfo(node, requestId);
-            } catch (error) {
-                nodes.clearNode(newNetwork);
+            } catch {
                 if (requestId !== latestRequestId) {
                     return;
                 }
+                nodes.clearNode(newNetwork);
                 html.networkInfo.style.display = 'none';
-                html.renderCommandResult(
-                    `${connectionErrorMessage}\n${(error as Error).message}`
-                );
+                html.networkStatus.textContent = 'Connection failed';
+                html.renderCommandResult(connectionErrorMessage);
             }
         });
 
@@ -116,21 +117,21 @@ export class EventListeners {
                 return;
             }
             try {
+                html.networkStatus.textContent = 'Connecting…';
                 const { node } = await nodes.updateRpcUrl(currentNetwork, newUrl);
                 if (requestId !== latestRequestId) {
                     return;
                 }
                 html.rpcUrlDiv.value = newUrl;
                 await updateNetworkInfo(node, requestId);
-            } catch (error) {
+            } catch {
                 if (requestId !== latestRequestId) {
                     return;
                 }
                 // Revert to the previously stored URL
-                html.rpcUrlDiv.value = await storage.getStoredUrl(currentNetwork);
-                html.renderCommandResult(
-                    `${connectionErrorMessage}\n${(error as Error).message}`
-                );
+                html.rpcUrlDiv.value = previousUrl;
+                html.networkStatus.textContent = 'Connection failed';
+                html.renderCommandResult(connectionErrorMessage);
             }
         });
 
@@ -141,110 +142,42 @@ export class EventListeners {
             }
         });
 
-        /**
-         * Event listener for help icon clicks.
-         * Runs the 'cast --help' command when the help icon is clicked.
-         */
-        html.helpIcon.addEventListener('click', async function onHelpIconClick() {
-            const currentNetwork = nodes.network;
-            const node = (await nodes[currentNetwork]()).node;
-            runner.runCommand(node, 'cast --help');
+        // Usage help does not need an RPC connection.
+        html.helpIcon.addEventListener('click', () => {
+            html.renderCommandResult(HelpText.help);
         });
 
-        /**
-         * Event listener for run button clicks.
-         * Executes the entered command and updates command history.
-         */
-        html.runButton.addEventListener('click', async function onRunButtonClick() {
-            let command = html.commandInput.value.trim()
-            if (command.startsWith('Cast')) {
-                command = command.replace('Cast', 'cast')
-            }
-            if (!command.startsWith('cast')) {
-                command = `cast ${command}`
-            }
-            const currentNetwork = nodes.network;
-            const node = (await nodes[currentNetwork]()).node;
-
-            let history = storage.getStoredHistory();
-            const existingIndex = history.indexOf(command);
-
-            if (existingIndex !== -1) {
-                history.splice(existingIndex, 1);
-            }
-
+        html.runButton.addEventListener('click', async () => {
+            const input = html.commandInput.value.trim().replace(/^Cast\b/, 'cast');
+            const command = input.startsWith('cast') ? input : `cast ${input}`.trim();
+            const history = storage.getStoredHistory().filter(entry => entry !== command);
             history.unshift(command);
-
-            history = history.slice(0, 10);
-
-            storage.setStoredHistory(history);
-
+            storage.setStoredHistory(history.slice(0, 10));
             html.renderHistoryDropdown(storage.getStoredHistory());
 
-            runner.runCommand(node, command);
+            if (['cast', 'cast -h', 'cast --help'].includes(command)) {
+                html.renderCommandResult(HelpText.help);
+                return;
+            }
+
+            html.renderCommandLoading();
+            html.runButton.disabled = true;
+            html.exampleButton.disabled = true;
+            try {
+                const { node } = await nodes[nodes.network]();
+                await runner.runCommand(node, command);
+            } catch {
+                html.renderCommandResult(connectionErrorMessage);
+            } finally {
+                html.runButton.disabled = false;
+                html.exampleButton.disabled = false;
+            }
         });
 
-        /**
-         * Event listener for history dropdown changes.
-         * Sets the command input value when a history item is selected.
-         */
-        html.historyDropdown.addEventListener('change', function() {
+        html.historyDropdown.addEventListener('change', () => {
             html.commandInput.value = html.historyDropdown.value;
             html.historyDropdown.selectedIndex = 0;
-        });
-
-        /**
-         * Event listener for output clicks.
-         * Copies the output to clipboard when clicked and shows a confirmation message.
-         */
-        html.output.addEventListener('click', function copyOutputToClipboard() {
-            const text = html.output.textContent || '';
-            navigator.clipboard.writeText(text).then(() => {
-                // Create and show a temporary "Copied!" message
-                const copiedMessage = document.createElement('div');
-                copiedMessage.textContent = 'Copied to clipboard!';
-                copiedMessage.style.position = 'fixed';
-                copiedMessage.style.top = '20px';
-                copiedMessage.style.left = '50%';
-                copiedMessage.style.transform = 'translateX(-50%)';
-                copiedMessage.style.backgroundColor = '#004400';
-                copiedMessage.style.color = '#00FF00';
-                copiedMessage.style.padding = '10px';
-                copiedMessage.style.borderRadius = '5px';
-                copiedMessage.style.zIndex = '1000';
-                copiedMessage.style.opacity = '0';
-                copiedMessage.style.transition = 'opacity 0.2s ease-in-out';
-                document.body.appendChild(copiedMessage);
-
-                // Trigger reflow to ensure the transition applies
-                copiedMessage.offsetHeight;
-
-                // Fade in the message
-                copiedMessage.style.opacity = '1';
-
-                // Provide visual feedback
-                const originalBackground = html.output.style.backgroundColor;
-                html.output.style.backgroundColor = '#004400';
-
-                // Fade out the message and reset background after a delay
-                setTimeout(() => {
-                    html.output.style.backgroundColor = originalBackground;
-                }, 200);
-                setTimeout(() => {
-                    copiedMessage.style.opacity = '0';
-                    copiedMessage.addEventListener('transitionend', function() {
-                        document.body.removeChild(copiedMessage);
-                    }, { once: true });
-                }, 1500);
-            })
-        });
-
-        /**
-         * Event listener for input focus.
-         * Adds the Enter key listener when the input is focused.
-         */
-        html.commandInput.addEventListener('focus', function onInputFocus() {
-            html.addEnterKeyListener();
+            html.focusOnCommandInput();
         });
 
         /**

@@ -1,4 +1,4 @@
-import { Hex, hexToBigInt, numberToHex } from "viem";
+import type { Hex } from "viem";
 
 /**
  * Represents the HTML elements and rendering methods for the CLI interface.
@@ -7,39 +7,73 @@ import { Hex, hexToBigInt, numberToHex } from "viem";
 export class Html {
   public readonly networkSelect = document.getElementById('networkSelect')! as HTMLSelectElement;
   public readonly rpcUrlDiv = document.getElementById('rpcUrl')! as HTMLInputElement;
-  public readonly networkInfo = document.getElementById('networkInfo')! as HTMLDivElement;
+  public readonly networkInfo = document.getElementById('networkInfo')! as HTMLTableElement;
   public readonly chainIdCell = document.getElementById('chainId')! as HTMLTableCellElement;
   public readonly baseFeeCell = document.getElementById('baseFee')! as HTMLTableCellElement;
   public readonly gasLimitCell = document.getElementById('gasLimit')! as HTMLTableCellElement;
   public readonly forkBlockCell = document.getElementById('forkBlock')! as HTMLTableCellElement;
-  public readonly commandInput = document.getElementById('commandInput')! as HTMLInputElement;
+  public readonly commandInput = document.getElementById('commandInput')! as HTMLTextAreaElement;
   public readonly output = document.getElementById('output')! as HTMLPreElement;
-  public readonly traceOutput = document.getElementById('traceOutput')! as HTMLDivElement;
+  public readonly traceOutput = document.getElementById('traceOutput')!;
   public readonly skeletonLoader = document.getElementById('skeletonLoader')! as HTMLDivElement;
-  public readonly helpIcon = document.getElementById('helpIcon')! as HTMLDivElement;
+  public readonly helpIcon = document.getElementById('helpIcon')! as HTMLButtonElement;
   public readonly runButton = document.getElementById('runButton')! as HTMLButtonElement;
   public readonly historyDropdown = document.getElementById('historyDropdown')! as HTMLSelectElement;
   public readonly exampleButton = document.getElementById('exampleButton')! as HTMLButtonElement;
-  private traceJsonView: string = '';
-  private traceFormattedView: HTMLElement | null = null;
-  private traceTextView: string = '';
-  private currentView: 'json' | 'formatted' | 'text' = 'formatted';
+  public readonly networkStatus = document.getElementById('networkStatus')!;
+  public readonly rpcField = document.getElementById('rpcField')!;
+  private readonly copyButton = document.getElementById('copyButton') as HTMLButtonElement;
+  private readonly emptyOutput = document.getElementById('emptyOutput')!;
+  private copyTimer?: number;
+  private copyRequest = 0;
+
+  constructor() {
+    this.commandInput.addEventListener('keydown', this.handleCommandEnterKey);
+    this.copyButton.addEventListener('click', this.copyOutput);
+    this.output.addEventListener('click', () => {
+      if (!window.getSelection()?.toString()) void this.copyOutput();
+    });
+  }
+
+  private resetCopy = (disabled: boolean) => {
+    this.copyRequest++;
+    window.clearTimeout(this.copyTimer);
+    this.copyButton.disabled = disabled;
+    this.copyButton.textContent = 'Copy';
+  };
+
+  private copyOutput = async () => {
+    const text = this.output.textContent;
+    if (!text || this.copyButton.disabled) return;
+    const request = ++this.copyRequest;
+    window.clearTimeout(this.copyTimer);
+    try {
+      await navigator.clipboard.writeText(text);
+      if (request !== this.copyRequest) return;
+      this.copyButton.textContent = 'Copied';
+      this.copyTimer = window.setTimeout(() => this.resetCopy(false), 1800);
+    } catch {
+      if (request === this.copyRequest) this.copyButton.textContent = 'Retry copy';
+    }
+  };
 
   public readonly renderCommandLoading = () => {
-    this.output.style.display = 'none';
-    this.traceOutput.style.display = 'none';
-    this.skeletonLoader.style.display = 'block';
+    this.resetCopy(true);
+    this.emptyOutput.hidden = true;
+    this.output.hidden = true;
+    this.traceOutput.hidden = true;
+    this.skeletonLoader.hidden = false;
   };
 
   public readonly renderCommandResult = (content: string, trace?: any) => {
-    this.skeletonLoader.style.display = 'none';
-    this.output.style.display = 'block';
-    
-    // Clear previous content
-    this.output.innerHTML = '';
-    this.traceOutput.innerHTML = '';
+    this.resetCopy(!content);
+    this.skeletonLoader.hidden = true;
+    this.output.hidden = !content;
+    this.emptyOutput.hidden = Boolean(content || trace);
+    this.output.dataset.error = String(content.startsWith('Error:'));
+    this.traceOutput.replaceChildren();
+    this.traceOutput.hidden = !trace;
 
-    // Render the main output
     if (this.isJson(content)) {
       const highlightedJson = this.syntaxHighlight(content);
       this.output.innerHTML = highlightedJson;
@@ -48,12 +82,8 @@ export class Html {
     }
 
     // Render the trace if available
-    if (trace) {
-      this.renderTrace(trace);
-      this.traceOutput.style.display = 'block';
-    } else {
-      this.traceOutput.style.display = 'none';
-    }
+    this.output.scrollTop = 0;
+    if (trace) this.renderTrace(trace);
   };
 
   public readonly renderHistoryDropdown = (history: string[]) => {
@@ -68,30 +98,14 @@ export class Html {
     });
   }
 
-  /**
-   * Focuses on the command input and registers the Enter key listener.
-   * Removes the listener when the input loses focus.
-   */
   public readonly focusOnCommandInput = () => {
-    this.commandInput.focus();
-    this.addEnterKeyListener()
-  }
+    this.commandInput.focus({ preventScroll: true });
+  };
 
-  public readonly addEnterKeyListener = () => {
-    this.commandInput.addEventListener('keydown', this.handleCommandEnterKey);
-    this.commandInput.addEventListener('blur', () => {
-      this.commandInput.removeEventListener('keydown', this.handleCommandEnterKey);
-    });
-  }
-
-  /**
-   * Handles the Enter key press on the command input.
-   * Triggers the run button click when Enter is pressed.
-   */
-  public readonly handleCommandEnterKey = (event: KeyboardEvent) => {
-    if (event.key === 'Enter') {
-      event.preventDefault(); 
-      this.runButton.click(); 
+  private handleCommandEnterKey = (event: KeyboardEvent) => {
+    if (event.key === 'Enter' && !event.isComposing && !event.shiftKey) {
+      event.preventDefault();
+      if (!event.repeat) this.runButton.click();
     }
   };
 
@@ -125,50 +139,41 @@ export class Html {
   }
 
   public readonly renderTrace = (trace: any) => {
-    this.traceOutput.innerHTML = '';
-    
-    const toggleButton = document.createElement('button');
-    toggleButton.textContent = 'Toggle View (Formatted/JSON/Text)';
-    toggleButton.className = 'toggle-trace-view';
-    toggleButton.addEventListener('click', this.toggleTraceView);
-    
-    this.traceOutput.appendChild(toggleButton);
+    const views = document.createElement('div');
+    views.className = 'trace-views';
+    views.setAttribute('role', 'group');
+    views.setAttribute('aria-label', 'Trace format');
+    const container = document.createElement('div');
+    container.className = 'trace-container';
+    container.tabIndex = 0;
 
-    const traceContainer = document.createElement('div');
-    traceContainer.className = 'trace-container';
-    
-    this.traceJsonView = JSON.stringify(trace, null, 2);
-    this.traceFormattedView = this.createTraceTreeView(trace.structLogs);
-    this.traceTextView = this.createTraceTextView(trace.structLogs);
+    const options = ['Formatted', 'JSON', 'Text'] as const;
+    const buttons = options.map((label) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.textContent = label;
+      button.addEventListener('click', () => select(label));
+      views.appendChild(button);
+      return button;
+    });
 
-    traceContainer.appendChild(this.traceFormattedView);
-    this.traceOutput.appendChild(traceContainer);
-  };
-
-  private toggleTraceView = () => {
-    const traceContainer = this.traceOutput.querySelector('.trace-container');
-    if (!traceContainer) return;
-
-    traceContainer.innerHTML = '';
-
-    switch (this.currentView) {
-      case 'formatted':
+    const select = (label: typeof options[number]) => {
+      buttons.forEach((button) => {
+        button.setAttribute('aria-pressed', String(button.textContent === label));
+      });
+      if (label === 'Formatted') {
+        container.replaceChildren(this.createTraceTreeView(trace.structLogs));
+      } else {
         const pre = document.createElement('pre');
-        pre.textContent = this.traceJsonView;
-        traceContainer.appendChild(pre);
-        this.currentView = 'json';
-        break;
-      case 'json':
-        const textView = document.createElement('pre');
-        textView.innerHTML = this.traceTextView;
-        traceContainer.appendChild(textView);
-        this.currentView = 'text';
-        break;
-      case 'text':
-        traceContainer.appendChild(this.traceFormattedView!);
-        this.currentView = 'formatted';
-        break;
-    }
+        pre.textContent = label === 'JSON'
+          ? JSON.stringify(trace, (_, value) => typeof value === 'bigint' ? String(value) : value, 2)
+          : this.createTraceTextView(trace.structLogs);
+        container.replaceChildren(pre);
+      }
+      container.scrollTo(0, 0);
+    };
+    select('Formatted');
+    this.traceOutput.replaceChildren(views, container);
   };
 
   private createTraceTreeView(structLogs: any[]): HTMLElement {
@@ -189,15 +194,9 @@ export class Html {
       row.className = `depth-${log.depth} op-${log.op.toLowerCase()}`;
 
       const gasUsed = index > 0 ? structLogs[index - 1].gas - log.gas : 0;
-      console.log(log)
-      row.innerHTML = `
-        <td>${log.pc}</td>
-        <td>${gasUsed}/${log.gas}</td>
-        <td>${log.op}</td>
-        <td>${log.stack ? log.stack.join(', ') : ''}</td>
-        <td>${log.memory ? this.formatMemory(log.memory) : ''}</td>
-        <td>${log.address ? JSON.stringify(log?.address) : ''}</td>
-      `;
+      const cells = [log.pc, `${gasUsed}/${log.gas}`, log.op, log.stack?.join(', '),
+        log.memory ? this.formatMemory(String(log.memory)) : '', log.address ? String(log.address) : ''];
+      for (const value of cells) row.insertCell().textContent = String(value ?? '');
     });
 
     return table;
@@ -212,27 +211,19 @@ export class Html {
       if (log.op === 'CALL' || log.op === 'STATICCALL' || log.op === 'DELEGATECALL') {
         const indent = '  '.repeat(depth);
         const prefix = depth > 0 ? (index === structLogs.length - 1 ? '└─ ' : '├─ ') : '';
-        output += `${indent}${prefix}[${gasUsed}] ${log.op} ${log.stack[log.stack.length - 2]}\n`;
+        output += `${indent}${prefix}[${gasUsed}] ${log.op} ${log.stack?.at(-2) ?? ''}\n`;
         depth++;
       } else if (log.op === 'RETURN' || log.op === 'REVERT') {
         depth = Math.max(0, depth - 1);
         const indent = '  '.repeat(depth);
-        const returnValue = log.stack[log.stack.length - 1];
+        const returnValue = log.stack?.at(-1) ?? '';
         output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${returnValue}\n`;
       }
 
-      gasUsed += index > 0 ? structLogs[index - 1].gas - log.gas : 0;
+      gasUsed += index > 0 ? Number(structLogs[index - 1].gas - log.gas) : 0;
     });
 
-    output += `\nTransaction successfully executed.\nGas used: ${gasUsed}`;
-    return this.colorizeTraceText(output);
-  }
-
-  private colorizeTraceText(text: string): string {
-    return text.replace(/(\[.*?\])/g, '<span style="color: #00FFFF;">$1</span>')
-               .replace(/(CALL|STATICCALL|DELEGATECALL)/g, '<span style="color: #00FF00;">$1</span>')
-               .replace(/(\[Return\]|\[Reverted\])/g, '<span style="color: #FF00FF;">$1</span>')
-               .replace(/(Gas used:.*)/g, '<span style="color: #FFFF00;">$1</span>');
+    return output + `\nGas used: ${gasUsed}`;
   }
 
   private formatMemory(memory: string): string {

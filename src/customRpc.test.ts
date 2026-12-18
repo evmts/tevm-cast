@@ -207,6 +207,16 @@ describe('Custom RPC URL support', () => {
     assert.match(htmlContent, /<option\s+value="custom">Custom<\/option>/);
   });
 
+  it('provides a node handler for every selectable network', () => {
+    const markup = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+    const selector = markup.match(/<select id="networkSelect">([\s\S]*?)<\/select>/)?.[1] ?? '';
+    const networks = Array.from(selector.matchAll(/<option value="([^"]+)"/g), match => match[1]);
+    assert.ok(networks.includes('tevmDefault'));
+    for (const name of networks) {
+      assert.equal(typeof Nodes.prototype[name as keyof Nodes], 'function', name);
+    }
+  });
+
   it('defaults custom RPC URL in Storage to mainnet Alchemy URL and persists updates in localStorage', async () => {
     const storage = new Storage();
 
@@ -317,6 +327,8 @@ describe('Custom RPC URL support', () => {
 
     const fakeHtml = {
       networkSelect,
+      networkStatus: new FakeElement(),
+      rpcField: { hidden: true },
       rpcUrlDiv,
       networkInfo,
       chainIdCell,
@@ -345,12 +357,18 @@ describe('Custom RPC URL support', () => {
     const listeners = new EventListeners(nodes, storage, fakeHtml as any, fakeRunner as any);
     listeners.addEventListeners();
 
+    // Help must work before a network is selected.
+    await fakeHtml.helpIcon.dispatch('click');
+    assert.match(output.textContent, /Usage: cast/);
+
     // Select custom network
     networkSelect.value = 'custom';
     await networkSelect.dispatch('change');
 
     assert.equal(nodes.network, 'custom');
     assert.equal(rpcUrlDiv.value, rpcA.url);
+    assert.equal(fakeHtml.rpcField.hidden, false);
+    assert.equal(fakeHtml.networkStatus.textContent, 'Connected');
     assert.equal(rpcUrlDiv.style.display, 'block');
     assert.equal(networkInfo.style.display, 'table');
     assert.equal(chainIdCell.textContent, (424242).toLocaleString());
@@ -414,6 +432,8 @@ describe('Custom RPC URL support', () => {
 
     const fakeHtml = {
       networkSelect,
+      networkStatus: new FakeElement(),
+      rpcField: { hidden: true },
       rpcUrlDiv,
       networkInfo,
       chainIdCell,

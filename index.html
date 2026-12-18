@@ -3,156 +3,132 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Tevm Cast Clone - A web-based Ethereum CLI tool for interacting with various networks">
-    <meta name="keywords" content="Tevm, Cast, Ethereum, CLI, blockchain, smart contracts">
-    <meta name="author" content="Your Name or Company">
-    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
-    <meta name="robots" content="index, follow">
-    <title>Tevm Cast Clone | Ethereum CLI Tool</title>
-    <link rel="stylesheet" href="index.css">
-    <link rel="stylesheet" crossorigin href="/index.css">
-    <link rel="canonical" href="https://your-domain.com/index.html">
-    <meta property="og:title" content="Tevm Cast Clone | Ethereum CLI Tool">
-    <meta property="og:description" content="Web-based Ethereum CLI tool for interacting with Mainnet, Optimism, and Base networks">
-    <meta property="og:image" content="https://your-domain.com/og-image.jpg">
-    <meta property="og:url" content="https://your-domain.com/index.html">
-    <meta name="twitter:card" content="summary_large_image">
+    <meta name="description" content="Run Ethereum Cast commands in the browser with Tevm.">
+    <meta name="theme-color" content="#0b1110">
+    <title>Tevm Cast · Ethereum CLI</title>
+    <link rel="stylesheet" href="/index.css">
 </head>
 <body>
-    <div class="container">
-        <div id="helpIcon" role="button" aria-label="Help" tabindex="0">?</div>
-        <div id="helpContent" aria-hidden="true">
-            <h3>CLI Commands:</h3>
-            <ul>
-                <li>cast block</li>
-                <li>cast tx</li>
-                <li>cast call</li>
-                <li>cast send</li>
-            </ul>
-        </div>
+    <main class="workspace">
+        <header class="masthead">
+            <h1><span aria-hidden="true" class="mark">&gt;_</span>Tevm Cast</h1>
+            <button type="button" id="helpIcon" aria-controls="output">
+                <span aria-hidden="true">?</span> Help
+            </button>
+        </header>
 
-        <h1>Tevm Cast<span class="blink" aria-hidden="true">_</span></h1>
+        <section class="network" aria-label="Connection">
+            <div class="connection">
+                <label for="networkSelect">Network</label>
+                <select id="networkSelect">
+                    <option value="mainnet">Mainnet</option>
+                    <option value="custom">Custom</option>
+                    <option value="tevmDefault">Tevm local chain</option>
+                    <option disabled>──────────</option>
+                    <option value="arbitrum">Arbitrum</option>
+                    <option value="arbitrumNova">Arbitrum Nova</option>
+                    <option value="ape">Apechain</option>
+                    <option value="aurora">Aurora</option>
+                    <option value="avalanche">Avalanche</option>
+                    <option value="base">Base</option>
+                    <option value="bearNetworkChainMainnet">Bear Network Chain</option>
+                    <option value="blast">Blast</option>
+                    <option value="boba">Boba</option>
+                    <option value="bsc">BSC</option>
+                    <option value="celo">Celo</option>
+                    <option value="cronos">Cronos</option>
+                    <option value="fantom">Fantom</option>
+                    <option value="filecoin">Filecoin</option>
+                    <option value="gnosis">Gnosis</option>
+                    <option value="harmonyOne">Harmony One</option>
+                    <option value="kava">Kava</option>
+                    <option value="linea">Linea</option>
+                    <option value="lyra">Lyra</option>
+                    <option value="manta">Manta</option>
+                    <option value="mantle">Mantle</option>
+                    <option value="metis">Metis</option>
+                    <option value="mode">Mode</option>
+                    <option value="moonbeam">Moonbeam</option>
+                    <option value="moonriver">Moonriver</option>
+                    <option value="opBNB">opBNB</option>
+                    <option value="optimism">Optimism</option>
+                    <option value="polygon">Polygon</option>
+                    <option value="polygonZkEvm">Polygon zkEVM</option>
+                    <option value="redstone">Redstone</option>
+                    <option value="scroll">Scroll</option>
+                    <option value="zksync">zkSync</option>
+                    <option value="zora">Zora</option>
+                    <option disabled>──────────</option>
+                    <option value="arbitrumSepolia">Arbitrum Sepolia</option>
+                    <option value="auroraTestnet">Aurora Testnet</option>
+                    <option value="baseSepolia">Base Sepolia</option>
+                    <option value="berachainTestnet">Berachain Testnet</option>
+                    <option value="blastSepolia">Blast Sepolia</option>
+                    <option value="cronosTestnet">Cronos Testnet</option>
+                    <option value="kavaTestnet">Kava Testnet</option>
+                    <option value="lineaTestnet">Linea Testnet</option>
+                    <option value="optimismSepolia">Optimism Sepolia</option>
+                    <option value="polygonMumbai">Polygon Mumbai</option>
+                    <option value="polygonZkEvmTestnet">Polygon zkEVM Testnet</option>
+                    <option value="sepolia">Sepolia</option>
+                    <option value="zksyncSepolia">zkSync Sepolia</option>
+                    <option value="zoraSepolia">Zora Sepolia</option>
+                    <option value="zoraTestnet">Zora Testnet</option>
+                </select>
+                <span role="status" id="networkStatus"></span>
+            </div>
+            <div id="rpcField" hidden>
+                <label for="rpcUrl">RPC URL</label>
+                <input type="text" id="rpcUrl" autocomplete="off" spellcheck="false"
+                    inputmode="url" autocapitalize="off" placeholder="https://mainnet.optimism.io">
+            </div>
+            <table id="networkInfo" style="display:none" aria-label="Network information">
+                <tbody>
+                    <tr><th scope="row">Chain ID</th><td id="chainId"></td></tr>
+                    <tr><th scope="row">Base fee</th><td id="baseFee"></td></tr>
+                    <tr><th scope="row">Gas limit</th><td id="gasLimit"></td></tr>
+                    <tr><th scope="row">Fork block</th><td id="forkBlock"></td></tr>
+                </tbody>
+            </table>
+        </section>
 
-        <label for="networkSelect" style="display:none">Select a network:</label>
-        <select id="networkSelect">
-            <option value="mainnet">Mainnet</option>
-            <option value="custom">Custom</option>
-            <option value="newChain">New Chain</option>
-            <option disabled>──────────</option>
-            <option value="arbitrum">Arbitrum</option>
-            <option value="arbitrumNova">Arbitrum Nova</option>
-            <option value="ape">Apechain</option>
-            <option value="aurora">Aurora</option>
-            <option value="avalanche">Avalanche</option>
-            <option value="base">Base</option>
-            <option value="bearNetworkChainMainnet">Bear Network Chain</option>
-            <option value="berachain">Berachain</option>
-            <option value="blast">Blast</option>
-            <option value="boba">Boba</option>
-            <option value="bsc">BSC</option>
-            <option value="celo">Celo</option>
-            <option value="cronos">Cronos</option>
-            <option value="fantom">Fantom</option>
-            <option value="filecoin">Filecoin</option>
-            <option value="gnosis">Gnosis</option>
-            <option value="harmonyOne">Harmony One</option>
-            <option value="kava">Kava</option>
-            <option value="linea">Linea</option>
-            <option value="lyra">Lyra</option>
-            <option value="manta">Manta</option>
-            <option value="mantle">Mantle</option>
-            <option value="metis">Metis</option>
-            <option value="mode">Mode</option>
-            <option value="moonbeam">Moonbeam</option>
-            <option value="moonriver">Moonriver</option>
-            <option value="opBNB">opBNB</option>
-            <option value="optimism">Optimism</option>
-            <option value="polygon">Polygon</option>
-            <option value="polygonZkEvm">Polygon zkEVM</option>
-            <option value="redstone">Redstone</option>
-            <option value="scroll">Scroll</option>
-            <option value="zksync">zkSync</option>
-            <option value="zora">Zora</option>
-            <option disabled>──────────</option>
-            <option value="arbitrumSepolia">Arbitrum Sepolia</option>
-            <option value="auroraTestnet">Aurora Testnet</option>
-            <option value="baseSepolia">Base Sepolia</option>
-            <option value="berachainTestnet">Berachain Testnet</option>
-            <option value="blastSepolia">Blast Sepolia</option>
-            <option value="cronosTestnet">Cronos Testnet</option>
-            <option value="kavaTestnet">Kava Testnet</option>
-            <option value="lineaTestnet">Linea Testnet</option>
-            <option value="optimismSepolia">Optimism Sepolia</option>
-            <option value="polygonMumbai">Polygon Mumbai</option>
-            <option value="polygonZkEvmTestnet">Polygon zkEVM Testnet</option>
-            <option value="sepolia">Sepolia</option>
-            <option value="zksyncSepolia">zkSync Sepolia</option>
-            <option value="zoraSepolia">Zora Sepolia</option>
-            <option value="zoraTestnet">Zora Testnet</option>
-        </select>
-
-        <label for="rpcUrl" style="display:none">RPC URL:</label>
-        <input 
-          type="text"
-          id="rpcUrl"
-          autocomplete="off"
-          spellcheck="false"
-          autocapitalize="off"
-          style="display:none"
-          placeholder="https://mainnet.optimism.io"
-        >
-
-        <table id="networkInfo" style="display:none;">
-            <caption>Network Information</caption>
-            <tr>
-                <th scope="row">Chain ID</th>
-                <td id="chainId"></td>
-            </tr>
-            <tr>
-                <th scope="row">Base Fee</th>
-                <td id="baseFee"></td>
-            </tr>
-            <tr>
-                <th scope="row">Gas Limit</th>
-                <td id="gasLimit"></td>
-            </tr>
-            <tr>
-                <th scope="row">Fork Block</th>
-                <td id="forkBlock"></td>
-            </tr>
-        </table>
-        <div id="historyContainer">
-            <label for="historyDropdown" style="display:none">Command History:</label>
-            <select id="historyDropdown">
-                <option value="" selected disabled>History</option>
-                <option value="cast --help">cast --help</option>
-            </select>
-        </div>
-        <button id="exampleButton">Example</button>
-
-        <label for="commandInput" style="display:none">Enter a command:</label>
-        <textarea
-          id="commandInput"
-          autocomplete="off"
-          spellcheck="false"
-          autocapitalize="off"
-          placeholder="enter a command like 'cast bn'"
-        ></textarea>
-        <button id="runButton">Run</button>
-        
-        <div id="skeletonLoader" aria-hidden="true">
-            <div class="skeleton-line"></div>
-            <div class="skeleton-line"></div>
-            <div class="skeleton-line"></div>
-        </div>
-        <pre id="output" aria-live="polite"></pre>
-        <div id="traceOutput" aria-live="polite"></div>
-    </div>
-
-    <div id="app"></div>
-    <script type="module" src="/src/main.ts"></script>
+        <section class="terminal" aria-label="Cast console">
+            <div class="toolbar">
+                <label for="commandInput">Command</label>
+                <div class="actions">
+                    <select id="historyDropdown" aria-label="Command history">
+                        <option value="" selected disabled>History</option>
+                    </select>
+                    <button id="exampleButton" type="button" title="Run an example on Mainnet">Example</button>
+                </div>
+            </div>
+            <div class="prompt">
+                <span aria-hidden="true">$</span>
+                <textarea id="commandInput" rows="3" autocomplete="off" spellcheck="false"
+                    autocapitalize="off" placeholder="cast bn" aria-describedby="commandHint"></textarea>
+            </div>
+            <div class="run-row">
+                <span id="commandHint"><kbd>Enter</kbd> to run <span class="secondary-hint">· Shift + Enter for a new line</span></span>
+                <button id="runButton" type="button">Run <span aria-hidden="true">↵</span></button>
+            </div>
+            <div class="toolbar result-bar">
+                <h2 id="outputLabel">Output</h2>
+                <button type="button" id="copyButton" disabled aria-live="polite">Copy</button>
+            </div>
+            <div id="skeletonLoader" hidden>
+                <span role="status">Running command…</span>
+                <div class="skeleton-line"></div>
+                <div class="skeleton-line"></div>
+            </div>
+            <p id="emptyOutput">Run a command to see its output here.</p>
+            <pre id="output" aria-labelledby="outputLabel" tabindex="0" aria-live="polite" hidden></pre>
+            <section id="traceOutput" aria-label="Execution trace" hidden></section>
+        </section>
+    </main>
     <footer>
-        <p>Built with <a href="https://tevm.sh/" target="_blank">Tevm Node</a>. View the source code on <a href="https://github.com/evmts/tevm-cast" target="_blank">GitHub</a>.</p>
+        <span>Built with <a href="https://tevm.sh/" target="_blank" rel="noreferrer">Tevm Node</a></span>
+        <a href="https://github.com/evmts/tevm-cast" target="_blank" rel="noreferrer">View on GitHub ↗</a>
     </footer>
-  </body>
+    <script type="module" src="/src/main.ts"></script>
+</body>
 </html>
