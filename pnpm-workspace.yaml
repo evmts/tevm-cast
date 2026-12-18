@@ -1,0 +1,3 @@
+overrides:
+  viem: 2.46.0
+  "@ethereumjs/evm": 10.1.3

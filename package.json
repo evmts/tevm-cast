@@ -9,14 +9,14 @@
     "preview": "vite preview"
   },
   "devDependencies": {
-    "rollup-plugin-visualizer": "^5.12.0",
-    "vite": "^5.4.9",
-    "vite-plugin-pwa": "^0.20.5"
+    "rollup-plugin-visualizer": "^7.3.0",
+    "vite": "^8.4.4",
+    "vite-plugin-pwa": "^2.0.0"
   },
   "dependencies": {
-    "@tevm/common": "1.0.0-next.118",
-    "tevm": "1.0.0-next.124",
-    "viem": "^2.21.31",
-    "zustand": "5.0.0"
+    "@tevm/common": "1.0.0-next.148",
+    "tevm": "1.0.0-next.149",
+    "viem": "2.46.0",
+    "zustand": "5.1.0"
   }
 }
