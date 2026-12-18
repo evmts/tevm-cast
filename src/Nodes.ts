@@ -1,42 +1,98 @@
 import type { Storage } from "./Storage";
 import type { TevmNode } from 'tevm'
 import type { Common } from 'tevm/common'
-import { LazyTevm, type SupportedNetwork } from "./LazyTevm";
+import { LazyTevm, type CommonNetwork, type SupportedNetwork } from "./LazyTevm";
 
-export class Nodes implements Record<SupportedNetwork, () => Promise<{ common: Common; node: TevmNode }>> {
-  public static createTevmNode = async (rpcUrl: string, common: Common) => {
-    return LazyTevm.createTevmNode({
-      common,
-      fork: {
-        transport: (await LazyTevm.http(rpcUrl))({})
-      }
-    })
+export type NodeEntry = {
+  common?: Common;
+  node: TevmNode;
+};
+
+export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>> {
+  public static createTevmNode = async (rpcUrl: string, common?: Common) => {
+    const transport = (await LazyTevm.http(rpcUrl))({});
+    await transport.request({ method: 'eth_chainId', params: [] });
+    return LazyTevm.createTevmNode(
+      common
+        ? {
+            common,
+            fork: { transport },
+          }
+        : {
+            fork: { transport },
+          },
+    );
   }
 
   private storage: Storage;
   public network: SupportedNetwork;
-  private nodes: Partial<Record<SupportedNetwork, { common: Common; node: TevmNode }>> = {};
+  private nodes: Partial<Record<SupportedNetwork, NodeEntry>> = {};
+  private rpcUpdateVersions: Partial<Record<SupportedNetwork, number>> = {};
 
   constructor(storage: Storage, network: SupportedNetwork = 'mainnet') {
     this.storage = storage;
     this.network = network;
   }
 
-  private async getNode(network: SupportedNetwork): Promise<{ common: Common; node: TevmNode }> {
-    if (!this.nodes[network]) {
-      const common = await LazyTevm.getCommon(network);
-      this.nodes[network] = {
-        common,
-        node: await Nodes.createTevmNode(await this.storage.getStoredUrl(network), common),
+  public getCachedNode(network: SupportedNetwork): NodeEntry | undefined {
+    return this.nodes[network];
+  }
+
+  public clearNode(network: SupportedNetwork): void {
+    delete this.nodes[network];
+  }
+
+  private async createNodeForNetwork(network: SupportedNetwork, rpcUrl?: string): Promise<NodeEntry> {
+    if (network === 'custom') {
+      const url = rpcUrl ?? await this.storage.getStoredUrl('custom');
+      return {
+        node: await Nodes.createTevmNode(url),
       };
     }
-    return this.nodes[network]!;
+    if (network === 'tevmDefault') {
+      const common = await LazyTevm.getCommon('tevmDefault');
+      return {
+        common,
+        node: await LazyTevm.createTevmNode({ common }),
+      };
+    }
+    const url = rpcUrl ?? await this.storage.getStoredUrl(network);
+    const common = await LazyTevm.getCommon(network);
+    return {
+      common,
+      node: await Nodes.createTevmNode(url, common),
+    };
+  }
+
+  public async updateRpcUrl(network: SupportedNetwork, rpcUrl: string): Promise<NodeEntry> {
+    const version = (this.rpcUpdateVersions[network] ?? 0) + 1;
+    this.rpcUpdateVersions[network] = version;
+    const entry = await this.createNodeForNetwork(network, rpcUrl);
+    await entry.node.ready();
+    if (this.rpcUpdateVersions[network] === version) {
+      await this.storage.setStoredUrl(network, rpcUrl);
+      this.nodes[network] = entry;
+    }
+    return entry;
+  }
+
+  private async getNode(network: CommonNetwork): Promise<{ common: Common; node: TevmNode }> {
+    if (!this.nodes[network]) {
+      this.nodes[network] = await this.createNodeForNetwork(network);
+    }
+    return this.nodes[network] as { common: Common; node: TevmNode };
+  }
+
+  public async custom(): Promise<NodeEntry> {
+    if (!this.nodes.custom) {
+      this.nodes.custom = await this.createNodeForNetwork('custom');
+    }
+    return this.nodes.custom;
   }
 
   public async tevmDefault() {
     if (!this.nodes.tevmDefault) {
-      const common = await LazyTevm.getCommon('tevmDefault');
-      this.nodes.tevmDefault = { common, node: await LazyTevm.createTevmNode({ common }) };
+      this.nodes.tevmDefault = await this.createNodeForNetwork('tevmDefault');
     }
     return this.nodes.tevmDefault;
   }

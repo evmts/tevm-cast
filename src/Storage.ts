@@ -1,9 +1,12 @@
-import { LazyTevm, type SupportedNetwork } from './LazyTevm';
+import { LazyTevm, type CommonNetwork, type SupportedNetwork } from './LazyTevm';
 
 const alchemyApiKey = 'beaEwjczm1iCOAcSco_F8QbtqnwnginU';
 
+export const DEFAULT_CUSTOM_RPC_URL = `https://eth-mainnet.g.alchemy.com/v2/${alchemyApiKey}`;
+
 const alchemyUrls = {
   mainnet: `https://eth-mainnet.g.alchemy.com/v2/${alchemyApiKey}`,
+  custom: DEFAULT_CUSTOM_RPC_URL,
   sepolia: `https://eth-sepolia.g.alchemy.com/v2/${alchemyApiKey}`,
   optimism: `https://opt-mainnet.g.alchemy.com/v2/${alchemyApiKey}`,
   optimismSepolia: `https://opt-sepolia.g.alchemy.com/v2/${alchemyApiKey}`,
@@ -16,7 +19,7 @@ const alchemyUrls = {
   baseSepolia: `https://base-sepolia.g.alchemy.com/v2/${alchemyApiKey}`,
   zksync: `https://zksync-era.g.alchemy.com/v2/${alchemyApiKey}`,
   zksyncSepolia: `https://zksync-sepolia.g.alchemy.com/v2/${alchemyApiKey}`,
-};
+} satisfies Partial<Record<SupportedNetwork, string>>;
 
 export class Storage {
 
@@ -41,11 +44,14 @@ export class Storage {
   public async getStoredUrl(network: SupportedNetwork): Promise<string> {
     const storedUrl = localStorage.getItem(`rpcUrl_${network}`);
     if (storedUrl) return storedUrl;
-    const out = alchemyUrls[network] ?? await this.getUrlFromCommon(network);
-    return out ?? '';
+    if (network in alchemyUrls) {
+      return alchemyUrls[network as keyof typeof alchemyUrls];
+    }
+    if (network === 'custom') return DEFAULT_CUSTOM_RPC_URL;
+    return (await this.getUrlFromCommon(network)) ?? '';
   }
 
-  private async getUrlFromCommon(network: SupportedNetwork): Promise<string> {
+  private async getUrlFromCommon(network: CommonNetwork): Promise<string> {
       const common = await LazyTevm.getCommon(network);
       return common.rpcUrls.default.http[0] ?? '';
   }

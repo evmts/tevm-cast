@@ -1,8 +1,9 @@
+import type { TevmNode } from "tevm";
 import type { Nodes} from "./Nodes";
 import type { Html } from "./Html";
 import type { CommandRunner } from "./CommandRunner";
 import type { Storage } from "./Storage";
-import { SupportedNetwork } from "./LazyTevm.js";
+import type { SupportedNetwork } from "./LazyTevm";
 
 /**
  * Manages event listeners for the application.
@@ -30,45 +31,67 @@ export class EventListeners {
      */
     public readonly addEventListeners = () => {
         const { nodes, storage, html, runner } = this
+        const connectionErrorMessage = "Error: Unable to connect to the network. Please check your RPC URL and try again."
+        let latestRequestId = 0;
+
+        const updateNetworkInfo = async (node: TevmNode, requestId: number) => {
+            const [chainId, block] = await Promise.all([
+                node.getVm().then((vm) => vm.common.id),
+                node.getVm().then((vm) => vm.blockchain.getCanonicalHeadBlock()),
+            ]);
+            if (requestId !== latestRequestId) {
+                return;
+            }
+            html.networkInfo.style.display = 'table';
+            html.rpcUrlDiv.style.display = 'block';
+            html.chainIdCell.textContent = chainId.toLocaleString();
+            html.baseFeeCell.textContent =
+                block.header.baseFeePerGas?.toLocaleString() ?? "";
+            html.gasLimitCell.textContent = block.header.gasLimit.toLocaleString();
+            html.forkBlockCell.textContent = block.header.number.toLocaleString();
+            const currentOutput = html.output.textContent || '';
+            if (currentOutput.includes(connectionErrorMessage)) {
+                html.renderCommandResult('');
+            }
+        };
 
         /**
          * Event listener for network selection.
          * Creates a new tevm node and updates the UI when a network is selected.
          */
         html.networkSelect.addEventListener('change', async function onNetworkSelect() {
-            const oldNetwork = nodes.network;
+            const requestId = ++latestRequestId;
             const newNetwork = html.networkSelect.value as SupportedNetwork;
-            nodes.network = newNetwork as SupportedNetwork;
-            const url = await storage.getStoredUrl(newNetwork);
-            html.rpcUrlDiv.value = url;
-            const node = (await nodes[newNetwork]()).node;
-
-            const errorMessage = "Error: Unable to connect to the network. Please check your RPC URL and try again."
-            if (html.networkSelect.value) {
-                await node.ready().then(async () => {
-                html.networkInfo.style.display = 'table';
-                html.rpcUrlDiv.style.display = 'block';
-                  const [chainId, block] = await Promise.all([
-                    node.getVm().then((vm) => vm.common.id),
-                    node.getVm().then((vm) => vm.blockchain.getCanonicalHeadBlock()),
-                  ]);
-                  html.chainIdCell.textContent = chainId.toLocaleString();
-                  html.baseFeeCell.textContent =
-                    block.header.baseFeePerGas?.toLocaleString() ?? "";
-                  html.gasLimitCell.textContent = block.header.gasLimit.toLocaleString();
-                  html.forkBlockCell.textContent = block.header.number.toLocaleString();
-                  const currentOutput = html.output.textContent || '';
-                  if (currentOutput.includes(errorMessage)) {
-                    html.renderCommandResult('');
-                  }
-                }).catch((error) => {
-                  html.renderCommandResult(
-                    `${errorMessage}\n${(error as Error).message}`
-                  );
-                });
-            } else {
+            nodes.network = newNetwork;
+            if (!html.networkSelect.value) {
                 html.networkInfo.style.display = 'none';
                 html.rpcUrlDiv.style.display = 'none';
+                return;
+            }
+
+            const url = await storage.getStoredUrl(newNetwork);
+            if (requestId !== latestRequestId) {
+                return;
+            }
+            html.rpcUrlDiv.value = url;
+            html.rpcUrlDiv.style.display = 'block';
+
+            try {
+                const { node } = await nodes[newNetwork]();
+                await node.ready();
+                if (requestId !== latestRequestId) {
+                    return;
+                }
+                await updateNetworkInfo(node, requestId);
+            } catch (error) {
+                nodes.clearNode(newNetwork);
+                if (requestId !== latestRequestId) {
+                    return;
+                }
+                html.networkInfo.style.display = 'none';
+                html.renderCommandResult(
+                    `${connectionErrorMessage}\n${(error as Error).message}`
+                );
             }
         });
 
@@ -77,23 +100,44 @@ export class EventListeners {
          * Creates a new tevm node when the RPC URL is changed.
          */
         html.rpcUrlDiv.addEventListener('blur', async function onRpcUrlChange() {
-            const { Nodes } = await import('./Nodes.js')
-            const newUrl = html.rpcUrlDiv.value;
+            const requestId = ++latestRequestId;
+            const newUrl = html.rpcUrlDiv.value.trim();
             const currentNetwork = nodes.network;
+            const previousUrl = await storage.getStoredUrl(currentNetwork);
+            if (requestId !== latestRequestId) {
+                return;
+            }
+            if (!newUrl) {
+                html.rpcUrlDiv.value = previousUrl;
+                return;
+            }
+            const existing = nodes.getCachedNode(currentNetwork);
+            if (newUrl === previousUrl && existing?.node.status === 'READY') {
+                return;
+            }
             try {
-                const node = await Nodes.createTevmNode(newUrl, (await nodes[currentNetwork]()).common);
-                // If tevm node creation is successful, update the stored URL and reinitialize the tevm node
-                storage.setStoredUrl(currentNetwork, newUrl);
-                // TODO we should add a setter method to do this instead of directly mutating node
-                (await nodes[currentNetwork]()).node = node;
-                const [chainId, block] = await Promise.all([node.getVm().then(vm => vm.common.id), node.getVm().then(vm => vm.blockchain.getCanonicalHeadBlock())])
-                html.chainIdCell.textContent = chainId.toLocaleString();
-                html.baseFeeCell.textContent = block.header.baseFeePerGas?.toLocaleString() ?? '';
-                html.gasLimitCell.textContent = block.header.gasLimit.toLocaleString();
-                html.forkBlockCell.textContent = block.header.number.toLocaleString();
+                const { node } = await nodes.updateRpcUrl(currentNetwork, newUrl);
+                if (requestId !== latestRequestId) {
+                    return;
+                }
+                html.rpcUrlDiv.value = newUrl;
+                await updateNetworkInfo(node, requestId);
             } catch (error) {
+                if (requestId !== latestRequestId) {
+                    return;
+                }
                 // Revert to the previously stored URL
                 html.rpcUrlDiv.value = await storage.getStoredUrl(currentNetwork);
+                html.renderCommandResult(
+                    `${connectionErrorMessage}\n${(error as Error).message}`
+                );
+            }
+        });
+
+        html.rpcUrlDiv.addEventListener('keydown', function onRpcUrlKeydown(event: KeyboardEvent) {
+            if (event.key === 'Enter') {
+                event.preventDefault();
+                html.rpcUrlDiv.blur();
             }
         });
 

@@ -21,6 +21,7 @@ export type SupportedNetwork =
   | "celo"
   | "cronos"
   | "cronosTestnet"
+  | "custom"
   | "fantom"
   | "filecoin"
   | "gnosis"
@@ -54,6 +55,8 @@ export type SupportedNetwork =
   | "zoraSepolia"
   | "zoraTestnet";
 
+export type CommonNetwork = Exclude<SupportedNetwork, "custom">;
+
 /**
  * All tevm code other than utilities is lazily imported to prevent unnecessary bundle size
  */
@@ -67,7 +70,7 @@ export class LazyTevm {
     this.createTevmNode({})
   }
 
-  private static commonMap: Record<SupportedNetwork, () => Promise<Common>> = {
+  private static commonMap: Record<CommonNetwork, () => Promise<Common>> = {
     ape: () => import('./networks/ape').then(module => module.ape),
     arbitrum: () => import('./networks/arbitrum').then(module => module.arbitrum),
     arbitrumNova: () => import('./networks/arbitrumNova').then(module => module.arbitrumNova),
