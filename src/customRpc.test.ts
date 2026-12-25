@@ -478,9 +478,18 @@ describe('Custom RPC URL support', () => {
 
     // Cast commands execute against the custom node without common
     const { node } = await nodes.custom();
-    await runner.runCommand(node, 'cast chain-id');
-    assert.equal(output.textContent, '777777');
-    await runner.runCommand(node, 'cast bn');
-    assert.equal(output.textContent, '888');
+    for (const command of ['cast chain-id', 'cast ci', 'cast cid']) {
+      await runner.runCommand(node, command);
+      assert.equal(output.textContent, '777777', command);
+    }
+    for (const command of ['cast block-number', 'cast bn', 'cast  bn', 'cast\tbn']) {
+      await runner.runCommand(node, command);
+      assert.equal(output.textContent, '888', command);
+    }
+    for (const name of ['chain-id', 'ci', 'cid', 'block-number', 'bn', 'gas-price', 'gp']) {
+      const command = `cast ${name}foo`;
+      await runner.runCommand(node, command);
+      assert.equal(output.textContent, `Error: Unknown command: ${command}. Try running cast --help`);
+    }
   });
 });

@@ -339,8 +339,7 @@ export class CommandRunner {
           this.html.renderCommandResult(HelpText.gasPriceHelp);
           return;
 
-        case command.startsWith('cast gp'):
-        case command.startsWith('cast gas-price'): {
+        case /^cast\s+(?:gp|gas-price)\s*$/.test(command): {
           this.html.renderCommandLoading();
 
           const request = {
@@ -573,8 +572,7 @@ export class CommandRunner {
           this.html.renderCommandResult(HelpText.blockNumberHelp);
           return;
 
-        case command.startsWith('cast block-number'):
-        case command.startsWith('cast bn'):
+        case /^cast\s+(?:block-number|bn)\s*$/.test(command):
           this.html.renderCommandLoading();
           const blockNumber = await node.getVm().then(vm => vm.blockchain.getCanonicalHeadBlock()).then(block => block.header.number);
           this.html.renderCommandResult(blockNumber.toString());
@@ -630,9 +628,7 @@ export class CommandRunner {
           this.html.renderCommandResult(HelpText.chainIdHelp);
           return;
 
-        case command.startsWith('cast chain-id'):
-        case command.startsWith('cast ci'):
-        case command.startsWith('cast cid'):
+        case /^cast\s+(?:chain-id|ci|cid)\s*$/.test(command):
           this.html.renderCommandLoading();
           const chainId = await node.getVm().then(vm => vm.common.id);
           this.html.renderCommandResult(chainId.toString());
