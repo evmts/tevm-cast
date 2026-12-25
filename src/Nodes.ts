@@ -27,7 +27,8 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
   private storage: Storage;
   public network: SupportedNetwork;
   private nodes: Partial<Record<SupportedNetwork, NodeEntry>> = {};
-  private rpcUpdateVersions: Partial<Record<SupportedNetwork, number>> = {};
+  private pendingNodes: Partial<Record<SupportedNetwork, Promise<NodeEntry>>> = {};
+  private pendingRpcUpdates: Partial<Record<SupportedNetwork, Promise<NodeEntry>>> = {};
 
   constructor(storage: Storage, network: SupportedNetwork = 'mainnet') {
     this.storage = storage;
@@ -40,6 +41,7 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
 
   public clearNode(network: SupportedNetwork): void {
     delete this.nodes[network];
+    delete this.pendingNodes[network];
   }
 
   private async createNodeForNetwork(network: SupportedNetwork, rpcUrl?: string): Promise<NodeEntry> {
@@ -64,38 +66,51 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
     };
   }
 
-  public async updateRpcUrl(network: SupportedNetwork, rpcUrl: string): Promise<NodeEntry> {
-    const version = (this.rpcUpdateVersions[network] ?? 0) + 1;
-    this.rpcUpdateVersions[network] = version;
+  public updateRpcUrl(network: SupportedNetwork, rpcUrl: string): Promise<NodeEntry> {
+    const update: Promise<NodeEntry> = this.connectToRpcUrl(network, rpcUrl, () => this.pendingRpcUpdates[network] === update)
+      .finally(() => {
+        if (this.pendingRpcUpdates[network] === update) delete this.pendingRpcUpdates[network];
+      });
+    this.pendingRpcUpdates[network] = update;
+    return update;
+  }
+
+  private async connectToRpcUrl(network: SupportedNetwork, rpcUrl: string, isLatest: () => boolean): Promise<NodeEntry> {
     const entry = await this.createNodeForNetwork(network, rpcUrl);
     await entry.node.ready();
-    if (this.rpcUpdateVersions[network] === version) {
+    if (isLatest()) {
       await this.storage.setStoredUrl(network, rpcUrl);
       this.nodes[network] = entry;
+      // A node still connecting to the previous URL must not replace this one
+      delete this.pendingNodes[network];
     }
     return entry;
   }
 
+  private async getEntry(network: SupportedNetwork): Promise<NodeEntry> {
+    // Let an RPC URL edit settle first, so commands never run against the URL being replaced.
+    // If the edit fails, the previous node stays in use.
+    await this.pendingRpcUpdates[network]?.catch(() => {});
+    const cached = this.nodes[network];
+    if (cached) return cached;
+
+    // Concurrent callers share one node, because each node holds its own fork state
+    const pending = this.pendingNodes[network] ??= this.createNodeForNetwork(network);
+    try {
+      const entry = await pending;
+      if (this.pendingNodes[network] === pending) this.nodes[network] = entry;
+      return this.nodes[network] ?? entry;
+    } finally {
+      if (this.pendingNodes[network] === pending) delete this.pendingNodes[network];
+    }
+  }
+
   private async getNode(network: CommonNetwork): Promise<{ common: Common; node: TevmNode }> {
-    if (!this.nodes[network]) {
-      this.nodes[network] = await this.createNodeForNetwork(network);
-    }
-    return this.nodes[network] as { common: Common; node: TevmNode };
+    return await this.getEntry(network) as { common: Common; node: TevmNode };
   }
 
-  public async custom(): Promise<NodeEntry> {
-    if (!this.nodes.custom) {
-      this.nodes.custom = await this.createNodeForNetwork('custom');
-    }
-    return this.nodes.custom;
-  }
-
-  public async tevmDefault() {
-    if (!this.nodes.tevmDefault) {
-      this.nodes.tevmDefault = await this.createNodeForNetwork('tevmDefault');
-    }
-    return this.nodes.tevmDefault;
-  }
+  public async custom(): Promise<NodeEntry> { return this.getEntry('custom'); }
+  public async tevmDefault() { return this.getNode('tevmDefault'); }
 
   public async ape() { return this.getNode('ape'); }
   public async arbitrum() { return this.getNode('arbitrum'); }

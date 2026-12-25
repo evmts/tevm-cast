@@ -1,4 +1,39 @@
-import { type Hex } from "tevm";
+import {
+  type AbiEvent,
+  type AbiFunction,
+  type AbiParameter,
+  type Address,
+  type Hex,
+  encodeFunctionData,
+  getAddress,
+  isAddress,
+  isHex,
+  parseAbiItem,
+} from "viem";
+
+/** Aliases advertised by `cast --help` that map onto another command name */
+const commandAliases = new Map([
+  ['al', 'access-list'],
+  ['ba', 'base-fee'],
+  ['basefee', 'base-fee'],
+  ['bl', 'block'],
+  ['c', 'call'],
+  ['fee', 'base-fee'],
+  ['l', 'logs'],
+  ['n', 'nonce'],
+  ['r', 'receipt'],
+  ['s', 'sig'],
+  ['st', 'storage'],
+]);
+
+export type OptionSpec = {
+  /** Options that take no value, such as `--trace` */
+  flags?: readonly string[];
+  /** Options that take a value, such as `--from <ADDRESS>` */
+  values?: readonly string[];
+  /** Short spellings, such as `-f` for `from` */
+  short?: Readonly<Record<string, string>>;
+};
 
 export class CLIParser {
   public static parseBlockTag(tag: string): Hex | bigint | 'latest' {
@@ -9,5 +44,197 @@ export class CLIParser {
       return BigInt(tag);
     }
     return (tag ?? 'latest') as 'latest';
+  }
+
+  /** Collapses whitespace around the command name and expands its alias */
+  public static normalizeCommand(command: string): string {
+    return command
+      .trim()
+      .replace(/^cast\s+(\S+)\s*/, (_, name) => `cast ${commandAliases.get(name) ?? name} `)
+      .trimEnd();
+  }
+
+  /** Splits a command the way a shell would, so quoted arguments keep their spaces and lose their quotes */
+  public static tokenize(command: string): string[] {
+    const tokens: string[] = [];
+    let current: string | undefined;
+    let quote: string | undefined;
+    for (const char of command) {
+      if (quote) {
+        if (char === quote) quote = undefined;
+        else current += char;
+      } else if (char === '"' || char === "'") {
+        quote = char;
+        current ??= '';
+      } else if (/\s/.test(char)) {
+        if (current !== undefined) tokens.push(current);
+        current = undefined;
+      } else {
+        current = (current ?? '') + char;
+      }
+    }
+    if (quote) throw new Error(`Missing closing ${quote} in command`);
+    if (current !== undefined) tokens.push(current);
+    return tokens;
+  }
+
+  /** Separates options, wherever they appear, from positional arguments */
+  public static parseArguments(tokens: readonly string[], { flags = [], values = [], short = {} }: OptionSpec) {
+    const positional: string[] = [];
+    const options = new Map<string, string>();
+    for (let i = 0; i < tokens.length; i++) {
+      const token = tokens[i];
+      let name = Object.entries(short).find(([alias]) => alias === token)?.[1];
+      let inlineValue: string | undefined;
+      if (name === undefined && token.startsWith('--')) {
+        const separator = token.indexOf('=');
+        name = separator === -1 ? token.slice(2) : token.slice(2, separator);
+        inlineValue = separator === -1 ? undefined : token.slice(separator + 1);
+      }
+      if (name === undefined) {
+        positional.push(token);
+      } else if (flags.includes(name) && inlineValue === undefined) {
+        options.set(name, 'true');
+      } else if (values.includes(name)) {
+        const value = inlineValue ?? tokens[++i];
+        if (value === undefined) throw new Error(`Missing value for --${name}`);
+        options.set(name, value);
+      } else {
+        throw new Error(`Unknown option: ${token}`);
+      }
+    }
+    return { positional, options };
+  }
+
+  /** For commands without options. Rejects leftovers, so that an unsupported `--block` is not silently ignored. */
+  public static parsePositional(tokens: readonly string[], max: number): string[] {
+    const { positional } = CLIParser.parseArguments(tokens, {});
+    if (positional.length > max) throw new Error(`Unexpected argument: ${positional[max]}`);
+    return positional;
+  }
+
+  /** Rejects anything but a full address. Tevm pads shorter hex into a different address. */
+  public static parseAddress(value: string): Address {
+    if (!isAddress(value, { strict: false })) throw new Error(`Invalid address: ${value}`);
+    return getAddress(value);
+  }
+
+  /** Parses `name(inputs)`, `name(inputs)(outputs)` or `name(inputs) returns (outputs)` */
+  public static parseFunction(signature: string): AbiFunction {
+    const [, name, rest] = signature.trim().match(/^(?:function\s+)?([A-Za-z_$][\w$]*)\s*(\(.*)$/s) ?? [];
+    let depth = 0;
+    let end = 0;
+    for (const char of rest ?? '') {
+      end++;
+      if (char === '(') depth++;
+      if (char === ')') depth--;
+      if (depth === 0) break;
+    }
+    const outputs = rest
+      ?.slice(end)
+      .trim()
+      .match(/^(?:(?:external|public|view|pure|payable|nonpayable)\b\s*)*(?:returns\s*)?(\(.*\))?$/s);
+    if (!name || !outputs || depth !== 0) throw new Error(`Invalid function signature: ${signature}`);
+    const returns = outputs[1] && !/^\(\s*\)$/.test(outputs[1]) ? ` returns ${outputs[1]}` : '';
+    return parseAbiItem(`function ${name}${rest.slice(0, end)}${returns}` as string) as AbiFunction;
+  }
+
+  /** Parses an event signature. Without `indexed` markers every parameter can be filtered on. */
+  public static parseEvent(signature: string): AbiEvent {
+    const event = parseAbiItem(`event ${signature.trim().replace(/^event\s+/, '')}` as string) as AbiEvent;
+    if (event.inputs.some((input) => input.indexed)) return event;
+    return { ...event, inputs: event.inputs.map((input) => ({ ...input, indexed: true })) };
+  }
+
+  /** Converts command line text into the values viem expects for the given ABI types */
+  public static parseValues(inputs: readonly AbiParameter[], values: readonly string[]): unknown[] {
+    if (inputs.length !== values.length) {
+      throw new Error(`Expected ${inputs.length} arguments, but got ${values.length}`);
+    }
+    return inputs.map((input, index) => CLIParser.parseValue(input, values[index]));
+  }
+
+  public static parseValue(input: AbiParameter, value: string): unknown {
+    const array = input.type.match(/^(.*)\[\d*\]$/s);
+    if (array) {
+      const item = { ...input, type: array[1] } as AbiParameter;
+      return CLIParser.splitGroup(value, '[', ']').map((entry) => CLIParser.parseValue(item, entry));
+    }
+    if ('components' in input) {
+      return CLIParser.parseValues(input.components, CLIParser.splitGroup(value, '(', ')'));
+    }
+    if (input.type === 'bool') {
+      if (value !== 'true' && value !== 'false') throw new Error(`Invalid bool: ${value}`);
+      return value === 'true';
+    }
+    if (/^u?int/.test(input.type)) {
+      if (!value.trim()) throw new Error(`Missing value for ${input.type}`);
+      return BigInt(value);
+    }
+    if (input.type.startsWith('bytes') && !isHex(value)) {
+      throw new Error(`Invalid ${input.type}: ${value}. Expected 0x-prefixed hex`);
+    }
+    return value;
+  }
+
+  /** ABI-encodes a call. Without a signature the calldata is empty, as for a plain transfer. */
+  public static encodeCall(signature: string | undefined, values: readonly string[]): Hex {
+    if (signature === undefined) return '0x';
+    const abiItem = CLIParser.parseFunction(signature);
+    return encodeFunctionData({
+      abi: [abiItem],
+      functionName: abiItem.name,
+      args: CLIParser.parseValues(abiItem.inputs, values),
+    });
+  }
+
+  /** Formats a decoded value, keeping array and struct boundaries */
+  public static formatValue(output: AbiParameter, value: any): string {
+    const array = output.type.match(/^(.*)\[\d*\]$/s);
+    if (array) {
+      const item = { ...output, type: array[1] } as AbiParameter;
+      return `[${value.map((entry: unknown) => CLIParser.formatValue(item, entry)).join(', ')}]`;
+    }
+    if ('components' in output) {
+      const entries = output.components.map((component, index) =>
+        CLIParser.formatValue(component, Array.isArray(value) ? value[index] : value[component.name!]),
+      );
+      return `(${entries.join(', ')})`;
+    }
+    return String(value);
+  }
+
+  /** Splits `[a,b]` or `(a,b)` on its top-level commas */
+  private static splitGroup(value: string, open: string, close: string): string[] {
+    const text = value.trim();
+    if (!text.startsWith(open) || !text.endsWith(close)) {
+      throw new Error(`Expected a value like ${open}a,b${close}, but got ${value}`);
+    }
+    const items: string[] = [];
+    let current = '';
+    let depth = 0;
+    let quote: string | undefined;
+    for (const char of text.slice(1, -1)) {
+      if (quote) {
+        if (char === quote) quote = undefined;
+        else current += char;
+        continue;
+      }
+      if (char === '"' || char === "'") {
+        quote = char;
+        // Nested groups are split again, so only the innermost level drops quotes
+        if (depth === 0) continue;
+      }
+      if (char === '[' || char === '(') depth++;
+      if (char === ']' || char === ')') depth--;
+      if (char === ',' && depth === 0) {
+        items.push(current.trim());
+        current = '';
+      } else {
+        current += char;
+      }
+    }
+    if (depth !== 0 || quote) throw new Error(`Unbalanced value: ${value}`);
+    return items.length === 0 && !current.trim() ? [] : [...items, current.trim()];
   }
 }

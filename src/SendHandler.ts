@@ -1,139 +1,57 @@
 import type { TevmNode } from "tevm";
-import { bytesToHex, encodeFunctionData, hexToBytes } from "viem";
-import { LazyTevm } from "./LazyTevm";
+import { bytesToHex } from "viem";
+import { CLIParser } from "./CliParser";
+import { formatAccessList, formatLogs, runImpersonatedTx, withTrace } from "./execution";
 
 export class SendHandler {
   public static readonly handleSendCommand = async (node: TevmNode, command: string) => {
-    const parts = command.split(' ');
-    if (parts.length < 3) {
-      throw new Error('Usage: cast send <to> <sig> [args...] --from <address> [--value <value>] [--gas-limit <limit>] [--gas-price <price>] [--nonce <nonce>] [--access-list] [--trace]');
-    }
-    const to = parts[2] as `0x${string}`;
-    let sig = parts[3];
-    if (sig?.startsWith('"') && sig?.endsWith('"')) {
-      sig = sig.slice(1, -1);
-    }
-    const args = parts.slice(4).filter(arg => !arg.startsWith('--'));
-
-    const functionName = sig.slice(0, sig.indexOf('('));
-    const paramString = sig.slice(sig.indexOf('(') + 1, sig.lastIndexOf(')'));
-    const paramTypes = paramString.split(',').map(type => type.trim()).filter(type => type !== '');
-
-    const abi = [{ name: functionName, type: 'function', inputs: paramTypes.map(type => ({ type })), outputs: [] }];
-
-    const parsedArgs = args.map((arg, index) => {
-      if (index < paramTypes.length && paramTypes[index]) {
-        if (paramTypes[index].startsWith('uint') || paramTypes[index].startsWith('int')) {
-          return BigInt(arg);
-        }
-      }
-      return arg;
+    const { positional, options } = CLIParser.parseArguments(CLIParser.tokenize(command).slice(2), {
+      flags: ['access-list', 'trace'],
+      values: ['from', 'value', 'gas-limit', 'gas-price', 'nonce'],
+      short: { '-f': 'from' },
     });
-
-    const encodedData = encodeFunctionData({ abi, args: parsedArgs, functionName });
-
-    const options: any = {
-      to,
-      data: encodedData,
+    const [target, signature, ...args] = positional;
+    if (target === undefined) {
+      throw new Error('Usage: cast send <to> [sig] [args...] [--from <address>] [--value <value>] [--gas-limit <limit>] [--gas-price <price>] [--nonce <nonce>] [--access-list] [--trace]');
+    }
+    const parseBigInt = (name: string) => {
+      const value = options.get(name);
+      return value === undefined ? undefined : BigInt(value);
+    };
+    const params = {
+      from: CLIParser.parseAddress(options.get('from') ?? '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'),
+      to: CLIParser.parseAddress(target),
+      data: CLIParser.encodeCall(signature, args),
+      value: parseBigInt('value'),
+      gasLimit: parseBigInt('gas-limit'),
+      gasPrice: parseBigInt('gas-price'),
+      nonce: parseBigInt('nonce'),
+      reportAccessList: options.has('access-list'),
     };
 
-    // Parse additional options
-    const fromIndex = parts.indexOf('--from');
-    const impersonatedAddress = fromIndex !== -1 ? parts[fromIndex + 1] : '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266' ;
-
-    const valueIndex = parts.indexOf('--value');
-    if (valueIndex !== -1) options.value = BigInt(parts[valueIndex + 1]);
-
-    const gasLimitIndex = parts.indexOf('--gas-limit');
-    if (gasLimitIndex !== -1) options.gasLimit = BigInt(parts[gasLimitIndex + 1]);
-
-    const gasPriceIndex = parts.indexOf('--gas-price');
-    if (gasPriceIndex !== -1) options.gasPrice = BigInt(parts[gasPriceIndex + 1]);
-
-    const nonceIndex = parts.indexOf('--nonce');
-    if (nonceIndex !== -1) options.nonce = BigInt(parts[nonceIndex + 1]);
-
-    const includeAccessList = parts.includes('--access-list');
-    const includeTrace = parts.includes('--trace');
-
     const vm = await node.getVm();
+    const run = () => runImpersonatedTx(vm, params);
+    const { result, trace } = options.has('trace')
+      ? await withTrace(vm, run)
+      : { result: await run(), trace: undefined };
+    const { execResult } = result;
 
-    try {
-      const { createImpersonatedTx } = await import('tevm/tx');
-      const baseFeePerGas = (await vm.blockchain.getCanonicalHeadBlock()).header.baseFeePerGas!;
-      const maxPriorityFeePerGas = BigInt(2000000000); // Set a reasonable priority fee
-      const maxFeePerGas = baseFeePerGas + maxPriorityFeePerGas; // Ensure maxFeePerGas is always higher
-
-      const tx = createImpersonatedTx({
-        impersonatedAddress: await LazyTevm.createAddress(impersonatedAddress),
-        data: hexToBytes(options.data),
-        to: options.to && await LazyTevm.createAddress(options.to),
-        chainId: vm.common.id,
-        value: options.value,
-        gasLimit: options.gasLimit ?? (await vm.blockchain.getCanonicalHeadBlock()).header.gasLimit,
-        maxFeePerGas: options.gasPrice ?? maxFeePerGas,
-        maxPriorityFeePerGas,
-        nonce: options.nonce ?? (await vm.stateManager.getAccount(await LazyTevm.createAddress(impersonatedAddress)))?.nonce ?? 0n,
-      });
-
-      const { runTx } = await import('tevm/vm');
-      const result = await runTx(vm)({
-        tx,
-        skipBalance: true,
-        skipNonce: true,
-        skipBlockGasLimitValidation: true,
-        skipHardForkValidation: true,
-      });
-
-      const {
-        receipt,
-        amountSpent,
-        execResult: {
-          executionGasUsed,
-          returnValue,
-          createdAddresses,
-          exceptionError,
-          gas,
-          logs,
-        },
-        gasRefund,
-        minerValue,
-        totalGasSpent,
-        blobGasUsed,
-        createdAddress,
-      } = result;
-
-      const response: any = {
-        executionGasUsed: executionGasUsed.toString(),
-        returnValue: bytesToHex(returnValue),
-        createdAddresses: createdAddresses ? Array.from(createdAddresses).map(addr => addr.toString()) : undefined,
-        exceptionError: exceptionError,
-        gas: gas?.toString(),
-        logs: logs?.map(log => ({
-          address: log[0].toString(),
-          topics: log[1].map(topic => bytesToHex(topic)),
-          data: bytesToHex(log[2])
-        })),
-        receipt: receipt,
-        amountSpent: amountSpent !== undefined ? amountSpent.toString() : undefined,
-        gasRefund: gasRefund !== undefined ? gasRefund.toString() : undefined,
-        minerValue: minerValue !== undefined ? minerValue.toString() : undefined,
-        totalGasSpent: totalGasSpent !== undefined ? totalGasSpent.toString() : undefined,
-        blobGasUsed: blobGasUsed !== undefined ? blobGasUsed.toString() : undefined,
-        createdAddress: createdAddress,
-      };
-
-      if (includeAccessList) {
-        response.accessList = result.accessList;
-      }
-
-      if (includeTrace) {
-        response.trace = result.execResult.runState;
-      }
-
-      return response;
-    } catch (error) {
-      return error as Error;
-    }
+    return {
+      executionGasUsed: execResult.executionGasUsed.toString(),
+      returnValue: bytesToHex(execResult.returnValue),
+      createdAddresses: execResult.createdAddresses ? Array.from(execResult.createdAddresses).map(addr => addr.toString()) : undefined,
+      exceptionError: execResult.exceptionError,
+      gas: execResult.gas?.toString(),
+      logs: formatLogs(execResult.logs),
+      receipt: { ...result.receipt, logs: formatLogs(result.receipt.logs) },
+      amountSpent: result.amountSpent?.toString(),
+      gasRefund: result.gasRefund?.toString(),
+      minerValue: result.minerValue?.toString(),
+      totalGasSpent: result.totalGasSpent?.toString(),
+      blobGasUsed: result.blobGasUsed?.toString(),
+      createdAddress: result.createdAddress?.toString(),
+      ...(options.has('access-list') ? { accessList: formatAccessList(result.accessList ?? []) } : {}),
+      ...(trace ? { trace } : {}),
+    };
   };
 }

@@ -204,26 +204,30 @@ export class Html {
 
   private createTraceTextView(structLogs: any[]): string {
     let output = 'Traces:\n';
-    let depth = 0;
     let gasUsed = 0;
 
     structLogs.forEach((log, index) => {
+      const indent = '  '.repeat(log.depth);
       if (log.op === 'CALL' || log.op === 'STATICCALL' || log.op === 'DELEGATECALL') {
-        const indent = '  '.repeat(depth);
-        const prefix = depth > 0 ? (index === structLogs.length - 1 ? '└─ ' : '├─ ') : '';
+        const prefix = log.depth > 0 ? '├─ ' : '';
         output += `${indent}${prefix}[${gasUsed}] ${log.op} ${log.stack?.at(-2) ?? ''}\n`;
-        depth++;
       } else if (log.op === 'RETURN' || log.op === 'REVERT') {
-        depth = Math.max(0, depth - 1);
-        const indent = '  '.repeat(depth);
-        const returnValue = log.stack?.at(-1) ?? '';
-        output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${returnValue}\n`;
+        output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${this.readReturnData(log)}\n`;
       }
 
       gasUsed += index > 0 ? Number(structLogs[index - 1].gas - log.gas) : 0;
     });
 
     return output + `\nGas used: ${gasUsed}`;
+  }
+
+  /** RETURN and REVERT take a memory offset and size from the stack, not the data itself */
+  private readReturnData(log: any): string {
+    const offset = Number(log.stack?.at(-1) ?? 0);
+    const size = Number(log.stack?.at(-2) ?? 0);
+    const data = String(log.memory ?? '0x').slice(2 + offset * 2, 2 + (offset + size) * 2);
+    // Memory past the last write is zero. Cap the padding because a failing opcode can request any size.
+    return `0x${data.padEnd(Math.min(size, 0x10000) * 2, '0')}`;
   }
 
   private formatMemory(memory: string): string {

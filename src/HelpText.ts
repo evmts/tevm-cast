@@ -293,6 +293,7 @@ Transaction options:
   
   Options:
     -d, --deployer <ADDRESS>     Address of the contract deployer [default: 0x4e59b44847b379578588920ca78fbf26c0b4956c]
+    -s, --salt <HEX>             32 byte salt for the contract deployment
     -i, --init-code <HEX>        Init code of the contract to be deployed
         --init-code-hash <HASH>  Init code hash of the contract to be deployed
     -h, --help                   Print help`;
@@ -341,11 +342,10 @@ Transaction options:
   
       static readonly sigHelp = `Get the selector for a function
   
-  Usage: cast sig [SIG] [OPTIMIZE]
+  Usage: cast sig [SIG]
   
   Arguments:
-    [SIG]       The function signature, e.g. transfer(address,uint256)
-    [OPTIMIZE]  Optimize signature to contain provided amount of leading zeroes in selector
+    [SIG]  The function signature, e.g. transfer(address,uint256)
   
   Options:
     -h, --help  Print help`;
