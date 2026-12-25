@@ -1,9 +1,15 @@
 import type { TevmNode } from "tevm";
-import { bytesToHex } from "viem";
+import { type Hex, bytesToHex, numberToHex } from "viem";
 import { CLIParser } from "./CliParser";
 import { formatAccessList, formatLogs, runImpersonatedTx, withTrace } from "./execution";
 
 export class SendHandler {
+  private static readonly receipts = new WeakMap<TevmNode, Map<Hex, object>>();
+
+  /** Finds the receipt of a transaction sent from here. The node only keeps receipts of mined blocks. */
+  public static readonly getReceipt = (node: TevmNode, transactionHash: Hex) =>
+    SendHandler.receipts.get(node)?.get(transactionHash.toLowerCase() as Hex);
+
   public static readonly handleSendCommand = async (node: TevmNode, command: string) => {
     const { positional, options } = CLIParser.parseArguments(CLIParser.tokenize(command).slice(2), {
       flags: ['access-list', 'trace'],
@@ -34,9 +40,28 @@ export class SendHandler {
     const { result, trace } = options.has('trace')
       ? await withTrace(vm, run)
       : { result: await run(), trace: undefined };
-    const { execResult } = result;
+    const { execResult, transactionHash } = result;
+
+    const receipts = SendHandler.receipts.get(node) ?? new Map<Hex, object>();
+    SendHandler.receipts.set(node, receipts.set(transactionHash, {
+      transactionHash,
+      from: params.from,
+      to: params.to,
+      contractAddress: null,
+      status: execResult.exceptionError ? '0x0' : '0x1',
+      type: '0x2',
+      gasUsed: numberToHex(result.totalGasSpent),
+      effectiveGasPrice: numberToHex(result.amountSpent / result.totalGasSpent),
+      logs: formatLogs(execResult.logs) ?? [],
+      logsBloom: bytesToHex(result.receipt.bitvector),
+      // The transaction ran on top of the head without mining a block
+      blockHash: null,
+      blockNumber: null,
+      transactionIndex: null,
+    }));
 
     return {
+      transactionHash,
       executionGasUsed: execResult.executionGasUsed.toString(),
       returnValue: bytesToHex(execResult.returnValue),
       createdAddresses: execResult.createdAddresses ? Array.from(execResult.createdAddresses).map(addr => addr.toString()) : undefined,

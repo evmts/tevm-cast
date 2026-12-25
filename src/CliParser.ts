@@ -113,6 +113,15 @@ export class CLIParser {
     return positional;
   }
 
+  /** For commands that read account state, at the head or at the block given by `--block` */
+  public static parseStateQuery(tokens: readonly string[], max: number) {
+    const { positional, options } = CLIParser.parseArguments(tokens, {
+      values: ['block'],
+      short: { '-B': 'block' },
+    });
+    return { positional: CLIParser.parsePositional(positional, max), block: options.get('block') };
+  }
+
   /** Rejects anything but a full address. Tevm pads shorter hex into a different address. */
   public static parseAddress(value: string): Address {
     if (!isAddress(value, { strict: false })) throw new Error(`Invalid address: ${value}`);

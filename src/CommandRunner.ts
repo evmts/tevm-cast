@@ -282,7 +282,8 @@ export class CommandRunner {
           if ('error' in response && response.error !== undefined) {
             this.html.renderCommandResult(`Error: ${response.error.message}`);
           } else {
-            this.html.renderCommandResult(response.result);
+            // The RPC reports hex, but cast prints wei in decimal
+            this.html.renderCommandResult(hexToBigInt(response.result).toString());
           }
           return;
         }
@@ -345,9 +346,12 @@ export class CommandRunner {
 
           try {
             const vm = await node.getVm();
-            const block = (name: string) => {
+            const block = async (name: string) => {
               const tag = options.get(name);
-              return tag === undefined ? undefined : CLIParser.parseBlockTag(tag);
+              if (tag === undefined) return undefined;
+              // Reports a block that is not on the fork. Otherwise the request below finds it in the cache.
+              if (/^\d/.test(tag)) await getBlock(vm, tag);
+              return CLIParser.parseBlockTag(tag);
             };
             const address = options.get('address');
 
@@ -379,8 +383,8 @@ export class CommandRunner {
               method: 'eth_getLogs',
               params: [{
                 // Default to the forked block, or to genesis on the local chain
-                fromBlock: block('from-block') ?? vm.blockchain.blocksByTag.get('forked')?.header.number ?? 0n,
-                toBlock: block('to-block') ?? 'latest',
+                fromBlock: await block('from-block') ?? vm.blockchain.blocksByTag.get('forked')?.header.number ?? 0n,
+                toBlock: await block('to-block') ?? 'latest',
                 address: address === undefined ? undefined : CLIParser.parseAddress(address),
                 topics,
               }],
@@ -407,18 +411,18 @@ export class CommandRunner {
 
         case command.startsWith('cast nonce '): {
           this.html.renderCommandLoading();
-          const [who] = CLIParser.parsePositional(args, 1);
+          const { positional: [who], block } = CLIParser.parseStateQuery(args, 1);
           if (!who) {
             this.html.renderCommandResult('Address is required for nonce query');
             return;
           }
           try {
-            const address = CLIParser.parseAddress(who);
-            const nonce = await node.getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(address))).then(account => account?.nonce ?? 0n);
-            this.html.renderCommandResult(nonce.toString());
+            const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
+            const account = await getVmAtBlock(node, block).then(vm => vm.stateManager.getAccount(address));
+            this.html.renderCommandResult((account?.nonce ?? 0n).toString());
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
@@ -593,9 +597,12 @@ export class CommandRunner {
         case command.startsWith('cast code '):
         case command.startsWith('cast co '): {
           this.html.renderCommandLoading();
-          const [who] = CLIParser.parsePositional(args, 1);
+          const { positional: [who], block } = CLIParser.parseStateQuery(args, 1);
+          if (who === undefined) {
+            throw new Error('Usage: cast code [--block <BLOCK>] <ADDRESS>');
+          }
           const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
-          const code = await node.getVm().then(vm => vm.stateManager.getCode(address));
+          const code = await getVmAtBlock(node, block).then(vm => vm.stateManager.getCode(address));
           this.html.renderCommandResult(bytesToHex(code));
           return;
         }
@@ -620,13 +627,13 @@ export class CommandRunner {
 
         case command.startsWith('cast storage '): {
           this.html.renderCommandLoading();
-          const [who, index] = CLIParser.parsePositional(args, 2);
+          const { positional: [who, index], block } = CLIParser.parseStateQuery(args, 2);
           if (index === undefined) {
-            throw new Error('Usage: cast storage <ADDRESS> <SLOT>');
+            throw new Error('Usage: cast storage [--block <BLOCK>] <ADDRESS> <SLOT>');
           }
           const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
           const slot = hexToBytes(numberToHex(BigInt(index), { size: 32 }));
-          const value = await node.getVm().then(vm => vm.stateManager.getStorage(address, slot));
+          const value = await getVmAtBlock(node, block).then(vm => vm.stateManager.getStorage(address, slot));
           // Leading zeros are trimmed in the state manager
           this.html.renderCommandResult(pad(bytesToHex(value), { size: 32 }));
           return;
@@ -643,9 +650,8 @@ export class CommandRunner {
           if (!isHex(txHash) || size(txHash) !== 32) {
             throw new Error('Usage: cast receipt <TX_HASH>');
           }
-          const localReceipt = await node.getReceiptsManager().then(manager => manager.getReceiptByTxHash(hexToBytes(txHash)));
-          // Transactions from before the fork are only known to the RPC
-          const receipt = localReceipt?.[0] ?? await node.forkTransport?.request({
+          // Transactions that were not sent from here are only known to the RPC
+          const receipt = SendHandler.getReceipt(node, txHash) ?? await node.forkTransport?.request({
             method: 'eth_getTransactionReceipt',
             params: [txHash],
           });

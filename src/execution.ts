@@ -1,7 +1,7 @@
 import type { TevmNode } from "tevm";
 import type { EvmResult } from "tevm/evm";
 import type { Vm } from "tevm/vm";
-import { type Address, type Hex, bytesToHex, hexToBytes, numberToHex } from "viem";
+import { type Address, type Hex, bytesToHex, concat, hexToBytes, isHex, keccak256, numberToHex, size } from "viem";
 import { CLIParser } from "./CliParser";
 import { LazyTevm } from "./LazyTevm";
 
@@ -64,8 +64,21 @@ export const formatAccessList = (accessList: Iterable<{ address: string; storage
  */
 export const getBlock = async ({ blockchain }: Vm, blockTag = 'latest') => {
   const head = await blockchain.getCanonicalHeadBlock();
+  const id = CLIParser.parseBlockTag(blockTag);
   try {
-    return await blockchain.getBlockByTag(CLIParser.parseBlockTag(blockTag));
+    return await blockchain.getBlockByTag(id);
+  } catch (error) {
+    // Tevm rejects numbers and hashes of blocks after the fork, but describes that as a bug in tevm
+    const forked = blockchain.blocksByTag.get('forked')?.header.number;
+    const isHash = isHex(id) && size(id) === 32;
+    const isNewer = isHash
+      ? forked !== undefined && error instanceof Error && /higher block height than the forked block/.test(error.message)
+      : forked !== undefined && /^\d/.test(blockTag) && BigInt(id) > forked;
+    if (!isNewer) throw error;
+    throw new Error(
+      `Block ${blockTag} is newer than the forked block ${forked}. Reload the page to fork from the latest block.`,
+      { cause: error },
+    );
   } finally {
     blockchain.blocksByTag.set('latest', head);
   }
@@ -123,7 +136,7 @@ export const runImpersonatedTx = async (vm: Vm, params: TransactionParams) => {
     // Without the node's common, transactions only validate on mainnet
     { common: vm.common.ethjsCommon },
   );
-  return runTx(vm)({
+  const result = await runTx(vm)({
     tx,
     block,
     blockGasUsed: 0n,
@@ -133,6 +146,8 @@ export const runImpersonatedTx = async (vm: Vm, params: TransactionParams) => {
     skipBlockGasLimitValidation: true,
     skipHardForkValidation: true,
   });
+  // There is no signature to identify the sender, so hash it along with the transaction like anvil does
+  return { ...result, transactionHash: keccak256(concat([tx.serialize(), sender.bytes])) };
 };
 
 /** Runs the callback and records every opcode it executes */

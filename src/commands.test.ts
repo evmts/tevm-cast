@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { TevmNode } from 'tevm';
 import { createAddress } from 'tevm/address';
-import { encodeAbiParameters, hexToBytes, keccak256, numberToHex, padHex, stringToBytes, type Hex } from 'viem';
+import { encodeAbiParameters, getAddress, hexToBytes, keccak256, numberToHex, padHex, size, stringToBytes, type Hex } from 'viem';
 import { CommandRunner } from './CommandRunner';
 import { Html } from './Html';
 import { LazyTevm } from './LazyTevm';
@@ -188,9 +188,22 @@ describe('account and block commands', () => {
   });
 
   it('rejects options it would otherwise ignore', async () => {
-    for (const command of [`nonce ${BOB}`, `code ${BOB}`, `storage ${BOB} 0`, 'age latest', 'base-fee latest']) {
+    for (const command of ['age latest', 'base-fee latest']) {
       assert.equal(await run(node, `cast ${command} --block 1`), 'Error: Unknown option: --block', command);
       assert.equal(await run(node, `cast ${command} -B 1`), 'Error: Unexpected argument: -B', command);
+    }
+    for (const command of [`nonce ${BOB}`, `code ${BOB}`, `storage ${BOB} 0`]) {
+      assert.equal(await run(node, `cast ${command} --rpc-url x`), 'Error: Unknown option: --rpc-url', command);
+      assert.equal(await run(node, `cast ${command} 1`), 'Error: Unexpected argument: 1', command);
+      assert.equal(await run(node, `cast ${command} --block`), 'Error: Missing value for --block', command);
+      // Only the forked chain has a history
+      assert.match(await run(node, `cast ${command} --block 1`), /^Error: Block number 1 does not exist/, command);
+    }
+  });
+
+  it('prints the gas price in decimal like Foundry', async () => {
+    for (const name of ['gas-price', 'gp']) {
+      assert.equal(await run(node, `cast ${name}`), '1000000000', name);
     }
   });
 
@@ -278,6 +291,44 @@ describe('cast send', () => {
     assert.equal(events!.listenerCount('afterMessage'), 0);
   });
 
+  it('finds the receipt of a sent transaction by its hash', async () => {
+    const command = `cast send ${contracts.logger.address} "log()" --gas-price 1000000000`;
+    const sent = await runJson(node, `${command} --from ${BOB}`);
+    const receipt = await runJson(node, `cast receipt ${sent.transactionHash}`);
+    const { logsBloom, ...rest } = receipt;
+    assert.equal(size(logsBloom), 256);
+    assert.deepEqual(rest, {
+      transactionHash: sent.transactionHash,
+      from: BOB,
+      to: getAddress(contracts.logger.address),
+      contractAddress: null,
+      status: '0x1',
+      type: '0x2',
+      gasUsed: numberToHex(BigInt(sent.totalGasSpent)),
+      effectiveGasPrice: numberToHex(1_000_000_000),
+      logs: [{ address: contracts.logger.address, topics: [word(0xaa)], data: '0x' }],
+      // No block is mined, and the receipt must not pretend otherwise
+      blockHash: null,
+      blockNumber: null,
+      transactionIndex: null,
+    });
+    assert.equal(await run(node, 'cast block-number'), '0');
+
+    // The same transaction from another account, and the next one from this account, are different transactions
+    const other = await runJson(node, command);
+    const next = await runJson(node, `${command} --from ${BOB}`);
+    assert.equal(new Set([sent, other, next].map(({ transactionHash }) => transactionHash)).size, 3);
+    assert.equal((await runJson(node, `cast receipt ${other.transactionHash}`)).from, ALICE);
+    assert.deepEqual(await runJson(node, `cast receipt 0x${sent.transactionHash.slice(2).toUpperCase()}`), receipt);
+  });
+
+  it('keeps receipts of reverted transactions, but only on the node that ran them', async () => {
+    const { transactionHash } = await runJson(node, `cast send ${contracts.reverter.address} "f()"`);
+    assert.equal((await runJson(node, `cast receipt ${transactionHash}`)).status, '0x0');
+    const otherNode = await LazyTevm.createTevmNode({ common: await LazyTevm.getCommon('tevmDefault') });
+    assert.equal(await run(otherNode, `cast receipt ${transactionHash}`), 'Error: Transaction receipt not found');
+  });
+
   it('reports revert errors and invalid input', async () => {
     const reverted = await runJson(node, `cast send ${contracts.reverter.address} "f()"`);
     assert.equal(reverted.exceptionError.error, 'revert');
@@ -287,6 +338,9 @@ describe('cast send', () => {
 
 describe('forked networks', () => {
   const HEAD = 100;
+  // The contracts have no code before this block, and the RPC has no state before PRUNED
+  const DEPLOYED = 20;
+  const PRUNED = 10;
   const txHash = `0x${'11'.repeat(32)}` as Hex;
   const requests: { method: string; params: any[] }[] = [];
   let logsError: { code: number; message: string } | undefined;
@@ -322,30 +376,37 @@ describe('forked networks', () => {
     withdrawals: [],
   });
 
-  // Every balance equals the block number it was read at
+  // Remote balances, nonces and deployed storage slots return their block height.
   const respond = (method: string, params: any[]): unknown => {
     const at = (tag: string) => {
       if (tag?.startsWith('0x')) return Number(tag);
       // The chain has moved on since the fork
       return ['pending', 'safe', 'finalized'].includes(tag) ? HEAD + 1 : HEAD;
     };
-    const code = (address: string) =>
-      Object.values(contracts).find((contract) => contract.address === address.toLowerCase())?.code ?? '0x';
+    const stateAt = (tag: string) => {
+      if (at(tag) < PRUNED) throw Object.assign(new Error('missing trie node'), { code: -32000 });
+      return at(tag);
+    };
+    const code = (address: string, tag: string) =>
+      (stateAt(tag) >= DEPLOYED && Object.values(contracts).find((contract) => contract.address === address.toLowerCase())?.code) || '0x';
     switch (method) {
       case 'eth_chainId': return numberToHex(123456);
       case 'eth_blockNumber': return numberToHex(HEAD);
-      case 'eth_getBlockByNumber': return block(at(params[0]));
-      case 'eth_getBalance': return numberToHex(at(params[1]));
-      case 'eth_getTransactionCount': return '0x0';
-      case 'eth_getCode': return code(params[0]);
-      case 'eth_getStorageAt': return ZERO_WORD;
+      case 'eth_gasPrice': return numberToHex(2_000_000_000);
+      // The chain has moved on since the fork
+      case 'eth_getBlockByNumber': return at(params[0]) > HEAD + 1 ? null : block(at(params[0]));
+      case 'eth_getBlockByHash': return block(Number(params[0]) - 1);
+      case 'eth_getBalance': return numberToHex(stateAt(params[1]));
+      case 'eth_getTransactionCount': return numberToHex(stateAt(params[1]));
+      case 'eth_getCode': return code(params[0], params[1]);
+      case 'eth_getStorageAt': return word(stateAt(params[2]) < DEPLOYED ? 0 : stateAt(params[2]));
       case 'eth_getProof':
         return {
           address: params[0],
           accountProof: [],
-          balance: numberToHex(at(params[2])),
-          codeHash: keccak256(code(params[0])),
-          nonce: '0x0',
+          balance: numberToHex(stateAt(params[2])),
+          codeHash: keccak256(code(params[0], params[2])),
+          nonce: numberToHex(stateAt(params[2])),
           storageHash: '0x56e81f171bcc55a6ff8345e692c0f86e5b48e01b996cadc001622fb5e363b421',
           storageProof: [],
         };
@@ -378,6 +439,69 @@ describe('forked networks', () => {
     assert.equal(await run(fork, `cast balance ${who} --block 40`), '40');
     assert.equal(await run(fork, `cast balance -B 0x28 ${who}`), '40');
     assert.equal(await run(fork, `cast balance ${who}`), String(HEAD));
+  });
+
+  it('reads nonces, code and storage at the requested block', async () => {
+    const { address, code } = contracts.counter;
+    assert.equal(await run(fork, `cast storage ${address} 0 --block 40`), word(40));
+    for (const [command, latest, historical] of [
+      [`nonce ${padHex('0xbeef', { size: 20 })}`, String(HEAD), '15'],
+      // Tevm seeds development accounts locally on every fork, including historical forks.
+      [`nonce ${ALICE}`, '0', '0'],
+      [`code ${address}`, code, '0x'],
+      [`storage ${address} 0`, word(HEAD), word(0)],
+    ]) {
+      assert.equal(await run(fork, `cast ${command}`), latest, command);
+      assert.equal(await run(fork, `cast ${command} --block 15`), historical, command);
+      assert.equal(await run(fork, `cast ${command} -B 0xf`), historical, command);
+      assert.equal(await run(fork, `cast ${command} --block latest`), latest, command);
+    }
+    assert.equal(await run(fork, 'cast block-number'), String(HEAD));
+  });
+
+  it('keeps local transactions out of historical state', async () => {
+    const who = padHex('0xbeef', { size: 20 });
+    await runJson(fork, `cast send ${BOB} --from ${who}`);
+    assert.equal(await run(fork, `cast nonce ${who}`), String(HEAD + 1));
+    assert.equal(await run(fork, `cast nonce ${who} --block pending`), String(HEAD + 1));
+    assert.equal(await run(fork, `cast nonce ${who} --block 15`), '15');
+  });
+
+  it('reports historical state the RPC no longer has instead of an empty account', async () => {
+    const { address } = contracts.counter;
+    for (const command of [`nonce ${address}`, `code ${address}`, `storage ${address} 0`]) {
+      assert.match(await run(fork, `cast ${command} --block 5`), /^Error: .*missing trie node/s, command);
+    }
+  });
+
+  it('explains that a block is newer than the fork', { timeout: 30_000 }, async () => {
+    const { address } = contracts.blockNumber;
+    const newer = [String(HEAD + 1), numberToHex(HEAD + 1), String(HEAD + 500), numberToHex(HEAD + 2, { size: 32 })];
+    for (const tag of newer) {
+      for (const command of [`block ${tag}`, `balance ${BOB} --block ${tag}`, `call ${address} --block ${tag}`, `logs --to-block ${tag}`]) {
+        assert.equal(
+          await run(fork, `cast ${command}`),
+          `Error: Block ${tag} is newer than the forked block ${HEAD}. Reload the page to fork from the latest block.`,
+          command,
+        );
+      }
+    }
+    assert.equal(await run(fork, 'cast block-number'), String(HEAD));
+    // Older blocks are still found by hash
+    assert.equal((await runJson(fork, `cast block ${numberToHex(41, { size: 32 })}`)).header.number, '0x28');
+  });
+
+  it('prints the gas price of the RPC in decimal', async () => {
+    assert.equal(await run(fork, 'cast gas-price'), '2000000000');
+  });
+
+  it('finds receipts of local transactions before asking the RPC', async () => {
+    const { transactionHash } = await runJson(fork, `cast send ${contracts.logger.address} "log()"`);
+    requests.length = 0;
+    const receipt = await runJson(fork, `cast receipt ${transactionHash}`);
+    assert.equal(receipt.logs.length, 1);
+    assert.equal(receipt.blockNumber, null);
+    assert.deepEqual(requests, []);
   });
 
   it('reads ERC-20 balances', async () => {

@@ -150,6 +150,11 @@ Arguments:
           The address of the contract
 
 Options:
+  -B, --block <BLOCK>
+          The block height to query at.
+
+          Can also be the tags earliest, finalized, safe, latest, or pending.
+
   -h, --help
           Print help (see a summary with '-h')`;
 
@@ -176,10 +181,18 @@ Arguments:
           The storage slot to query
 
 Options:
+  -B, --block <BLOCK>
+          The block height to query at.
+
+          Can also be the tags earliest, finalized, safe, latest, or pending.
+
   -h, --help
           Print help (see a summary with '-h')`;
 
         static readonly receiptHelp = `Get receipt of a transaction
+
+Transactions from cast send run on top of the latest block without mining a new one,
+so their receipts have no block hash or block number.
 
 Usage: cast receipt [OPTIONS] <TX_HASH>
 
@@ -192,6 +205,9 @@ Options:
           Print help (see a summary with '-h')`;
 
         static readonly sendHelp = `Sign and publish a transaction (MVP version)
+
+The transaction changes the state of the local fork, but no block is mined.
+Look its receipt up again with cast receipt. Its events do not show up in cast logs.
 
 Usage: cast send [OPTIONS] <TO> [SIG] [ARGS]...
 
@@ -338,7 +354,8 @@ Transaction options:
     <WHO>  The address to get the nonce for
   
   Options:
-    -h, --help  Print help`;
+    -B, --block <BLOCK>  The block height to query at. Can also be the tags earliest, finalized, safe, latest, or pending.
+    -h, --help           Print help`;
   
       static readonly sigHelp = `Get the selector for a function
   
