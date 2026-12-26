@@ -150,6 +150,11 @@ Arguments:
           The address of the contract
 
 Options:
+  -B, --block <BLOCK>
+          The block height to query at.
+
+          Can also be the tags earliest, finalized, safe, latest, or pending.
+
   -h, --help
           Print help (see a summary with '-h')`;
 
@@ -176,10 +181,18 @@ Arguments:
           The storage slot to query
 
 Options:
+  -B, --block <BLOCK>
+          The block height to query at.
+
+          Can also be the tags earliest, finalized, safe, latest, or pending.
+
   -h, --help
           Print help (see a summary with '-h')`;
 
         static readonly receiptHelp = `Get receipt of a transaction
+
+Transactions from cast send run on top of the latest block without mining a new one,
+so their receipts have no block hash or block number.
 
 Usage: cast receipt [OPTIONS] <TX_HASH>
 
@@ -192,6 +205,9 @@ Options:
           Print help (see a summary with '-h')`;
 
         static readonly sendHelp = `Sign and publish a transaction (MVP version)
+
+The transaction changes the state of the local fork, but no block is mined.
+Look its receipt up again with cast receipt. Its events do not show up in cast logs.
 
 Usage: cast send [OPTIONS] <TO> [SIG] [ARGS]...
 
@@ -293,6 +309,7 @@ Transaction options:
   
   Options:
     -d, --deployer <ADDRESS>     Address of the contract deployer [default: 0x4e59b44847b379578588920ca78fbf26c0b4956c]
+    -s, --salt <HEX>             32 byte salt for the contract deployment
     -i, --init-code <HEX>        Init code of the contract to be deployed
         --init-code-hash <HASH>  Init code hash of the contract to be deployed
     -h, --help                   Print help`;
@@ -337,15 +354,15 @@ Transaction options:
     <WHO>  The address to get the nonce for
   
   Options:
-    -h, --help  Print help`;
+    -B, --block <BLOCK>  The block height to query at. Can also be the tags earliest, finalized, safe, latest, or pending.
+    -h, --help           Print help`;
   
       static readonly sigHelp = `Get the selector for a function
   
-  Usage: cast sig [SIG] [OPTIMIZE]
+  Usage: cast sig [SIG]
   
   Arguments:
-    [SIG]       The function signature, e.g. transfer(address,uint256)
-    [OPTIMIZE]  Optimize signature to contain provided amount of leading zeroes in selector
+    [SIG]  The function signature, e.g. transfer(address,uint256)
   
   Options:
     -h, --help  Print help`;

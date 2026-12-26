@@ -141,15 +141,6 @@ export class LazyTevm {
     return createAddress(address);
   }
 
-  public static create2Address = async (
-    from: Parameters<typeof import('tevm/address').create2ContractAddress>[0],
-    salt: Parameters<typeof import('tevm/address').create2ContractAddress>[1],
-    initCodeHash: Parameters<typeof import('tevm/address').create2ContractAddress>[2]
-  ): Promise<Address> => {
-    const { create2ContractAddress } = await import('./lazy/create2Address');
-    return create2ContractAddress(from, salt, initCodeHash);
-  }
-
   public static createContractAddress = async (
     from: Parameters<typeof import('tevm/address').createContractAddress>[0],
     nonce: Parameters<typeof import('tevm/address').createContractAddress>[1]

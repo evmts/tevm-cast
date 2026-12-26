@@ -1,5 +1,5 @@
-import { type Hex, type TevmNode, encodeFunctionData, decodeFunctionResult } from "tevm";
-import { hexToBigInt, hexToBytes, keccak256, numberToHex } from "viem";
+import type { TevmNode } from "tevm";
+import { type Hex, bytesToHex, decodeAbiParameters, encodeAbiParameters, encodeEventTopics, encodePacked, getCreate2Address, hexToBigInt, hexToBytes, isHex, keccak256, numberToHex, pad, size, slice, toFunctionSelector } from "viem";
 import { HelpText } from "./HelpText.js";
 import type { Html } from "./Html";
 import { CallHandler } from "./CallHandler";
@@ -9,14 +9,7 @@ import { EthjsAddress } from "tevm/utils";
 import { EthGetLogsJsonRpcRequest, ethGetLogsProcedure, gasPriceProcedure } from 'tevm/actions';
 import { CLIParser } from "./CliParser.js";
 import { LazyTevm } from "./LazyTevm.js";
-
-function stringifyWithBigInt(obj: any): string {
-  return JSON.stringify(obj, (key, value) =>
-    typeof value === 'bigint'
-      ? value.toString()
-      : value
-  );
-}
+import { errorMessage, getBlock, getVmAtBlock, stringify } from "./execution.js";
 
 export class CommandRunner {
   constructor(private readonly html: Html) { }
@@ -27,6 +20,9 @@ export class CommandRunner {
    */
   public readonly runCommand = async (node: TevmNode, command: string): Promise<void> => {
     try {
+      command = CLIParser.normalizeCommand(command);
+      const args = CLIParser.tokenize(command).slice(2);
+      const wantsHelp = args.includes('--help') || args.includes('-h');
       switch (true) {
         case '' === command:
         case 'cast' === command:
@@ -37,14 +33,14 @@ export class CommandRunner {
           return;
 
         case command === 'cast 4byte':
-        case command.startsWith('cast 4byte ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast 4byte ') && wantsHelp:
           this.html.renderCommandResult(HelpText.fourByteHelp);
           return;
 
         case command.startsWith('cast 4byte '):
           this.html.renderCommandLoading();
           const fetchFunctionSig = new FetchFunctionSignature();
-          const selector = command.split(' ')[2];
+          const [selector] = args;
           if (!selector) {
             this.html.renderCommandResult('Selector is required for 4byte query');
             return;
@@ -58,116 +54,74 @@ export class CommandRunner {
           }
           return;
         case command === 'cast abi-decode':
-        case command.startsWith('cast abi-decode ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast abi-decode ') && wantsHelp:
           this.html.renderCommandResult(HelpText.abiDecodeHelp);
           return;
 
         case command.startsWith('cast abi-decode '): {
           this.html.renderCommandLoading()
-          const parts = command.split(' ')
-          if (parts.length < 4) {
+          const { positional: [sig, data], options } = CLIParser.parseArguments(args, {
+            flags: ['input'],
+            short: { '-i': 'input' },
+          })
+          if (sig === undefined || data === undefined) {
             this.html.renderCommandResult(HelpText.abiDecodeHelp)
             return
           }
-          const sig = parts[2]
-          const data = parts[3]
-          const isInput = parts.includes('--input') || parts.includes('-i')
+          const isInput = options.has('input')
 
           try {
-            const [name, inTypes, outTypes] = (() => {
-              const match = sig.match(/^([^(]+)\(([^)]*)\)(?:\s*\(([^)]*)\))?$/)
-              if (!match) throw new Error('Invalid function signature')
-              const [, name, inTypes, outTypes] = match
-              return [
-                name,
-                inTypes.split(',').filter(Boolean),
-                (outTypes || '').split(',').filter(Boolean)
-              ]
-            })()
-
-            if (!name || (!inTypes && !outTypes)) {
-              throw new Error('Invalid function signature')
+            const { inputs, outputs } = CLIParser.parseFunction(sig)
+            const types = isInput ? inputs : outputs
+            if (types.length === 0) {
+              throw new Error(isInput
+                ? 'The signature has no input types'
+                : 'The signature has no output types. Use --input to decode input data')
             }
-
-            const abi = [{
-              name,
-              type: 'function',
-              inputs: inTypes.map(type => ({ type, name: '' })),
-              outputs: outTypes.map(type => ({ type, name: '' }))
-            }] as const
-
-            let result: string
-            if (isInput) {
-              const decoded = encodeFunctionData({ abi, functionName: name, args: [data] })
-              result = decoded.slice(10) // Remove function selector (first 4 bytes)
-            } else {
-              const decodedResult = decodeFunctionResult({ abi, functionName: name, data: data as Hex })
-              result = (decodedResult as any).toString()
-            }
-
-            this.html.renderCommandResult(result)
+            if (!isHex(data)) throw new Error('Expected 0x-prefixed hex data')
+            // Calldata is encoded words, optionally after a 4 byte selector
+            const encoded = isInput && size(data) % 32 === 4 ? slice(data, 4) : data
+            const decoded = decodeAbiParameters(types, encoded)
+            this.html.renderCommandResult(decoded.map((value, i) => CLIParser.formatValue(types[i], value)).join('\n'))
           } catch (error) {
-            this.html.renderCommandResult(`Error decoding ABI data: ${error instanceof Error ? error.message : String(error)}`)
+            this.html.renderCommandResult(`Error decoding ABI data: ${errorMessage(error)}`)
           }
           return
         }
         case command === 'cast abi-encode':
-        case command.startsWith('cast abi-encode ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast abi-encode ') && wantsHelp:
           this.html.renderCommandResult(HelpText.abiEncodeHelp);
           return;
 
-        case command.startsWith('cast abi-encode '):
+        case command.startsWith('cast abi-encode '): {
           this.html.renderCommandLoading()
-          const parts = command.split(' ')
-          if (parts.length < 3) {
+          const { positional: [sig, ...values], options } = CLIParser.parseArguments(args, { flags: ['packed'] })
+          if (sig === undefined) {
             this.html.renderCommandResult(HelpText.abiEncodeHelp)
             return
           }
-          const sig = parts[2]
-          const args = parts.slice(3)
 
           try {
-            const [name, inTypes] = (() => {
-              const match = sig.match(/^([^(]+)\(([^)]*)\)/)
-              if (!match) throw new Error('Invalid function signature')
-              const [, name, inTypes] = match
-              return [name, inTypes.split(',').filter(Boolean)]
-            })()
-
-            if (!name || inTypes.length === 0) {
-              throw new Error('Invalid function signature')
-            }
-
-            if (inTypes.length !== args.length) {
-              throw new Error(`Expected ${inTypes.length} arguments, but got ${args.length}`)
-            }
-
-            const abi = [{
-              name,
-              type: 'function',
-              inputs: inTypes.map(type => ({ type, name: '' })),
-              outputs: []
-            }] as const
-
-            const encoded = encodeFunctionData({ abi, functionName: name, args })
-            const result = encoded.slice(10) // Remove function selector (first 4 bytes)
-
-            this.html.renderCommandResult(result)
+            const { inputs } = CLIParser.parseFunction(sig)
+            const parsed = CLIParser.parseValues(inputs, values)
+            this.html.renderCommandResult(options.has('packed')
+              ? encodePacked(inputs.map(({ type }) => type), parsed)
+              : encodeAbiParameters(inputs, parsed))
           } catch (error) {
-            this.html.renderCommandResult(`Error encoding ABI data: ${error instanceof Error ? error.message : String(error)}`)
+            this.html.renderCommandResult(`Error encoding ABI data: ${errorMessage(error)}`)
           }
           return
-        case command === 'cast age':
-        case command.startsWith('cast age ') && (command.includes('--help') || command.includes('-h')):
+        }
+        case command.startsWith('cast age ') && wantsHelp:
           this.html.renderCommandResult(HelpText.ageHelp);
           return;
 
+        case command === 'cast age':
         case command.startsWith('cast age '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          const blockTag = parts[2] ? CLIParser.parseBlockTag(parts[2]) : 'latest';
+          const [blockTag] = CLIParser.parsePositional(args, 1);
           try {
-            const block = await node.getVm().then(vm => vm.blockchain.getBlockByTag(blockTag));
+            const block = await node.getVm().then(vm => getBlock(vm, blockTag));
             if (!block) {
               throw new Error('Block not found');
             }
@@ -182,10 +136,10 @@ export class CommandRunner {
           }
           return;
         }
-        case command.startsWith('cast base-fee ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast ba ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast fee ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast basefee ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast base-fee ') && wantsHelp:
+        case command.startsWith('cast ba ') && wantsHelp:
+        case command.startsWith('cast fee ') && wantsHelp:
+        case command.startsWith('cast basefee ') && wantsHelp:
           this.html.renderCommandResult(HelpText.baseFeeHelp);
           return;
 
@@ -195,14 +149,13 @@ export class CommandRunner {
         case command.startsWith('cast fee '):
         case command.startsWith('cast basefee '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          const blockTag = parts[2] ? CLIParser.parseBlockTag(parts[2]) : 'latest';
+          const [blockTag] = CLIParser.parsePositional(args, 1);
           try {
-            const block = await node.getVm().then(vm => vm.blockchain.getBlockByTag(blockTag));
+            const block = await node.getVm().then(vm => getBlock(vm, blockTag));
             if (!block) {
               throw new Error('Block not found');
             }
-            if (!block.header.baseFeePerGas) {
+            if (block.header.baseFeePerGas === undefined) {
               throw new Error('Base fee not available for this block');
             }
             const baseFee = block.header.baseFeePerGas;
@@ -215,68 +168,39 @@ export class CommandRunner {
         }
 
         case command === 'cast calldata':
-        case command.startsWith('cast calldata ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast calldata ') && wantsHelp:
         case command === 'cast cd':
-        case command.startsWith('cast cd ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast cd ') && wantsHelp:
           this.html.renderCommandResult(HelpText.calldataHelp);
           return;
 
         case command.startsWith('cast calldata '):
         case command.startsWith('cast cd '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          if (parts.length < 3) {
-            this.html.renderCommandResult(HelpText.calldataHelp);
-            return;
-          }
-          const sig = parts[2];
-          const args = parts.slice(3);
-
+          const [sig, ...values] = args;
           try {
-            const [name, inTypes] = (() => {
-              const match = sig.match(/^([^(]+)\(([^)]*)\)/)
-              if (!match) throw new Error('Invalid function signature')
-              const [, name, inTypes] = match
-              return [name, inTypes.split(',').filter(Boolean)]
-            })()
-
-            if (!name || inTypes.length === 0) {
-              throw new Error('Invalid function signature')
-            }
-
-            if (inTypes.length !== args.length) {
-              throw new Error(`Expected ${inTypes.length} arguments, but got ${args.length}`)
-            }
-
-            const abi = [{
-              name,
-              type: 'function',
-              inputs: inTypes.map(type => ({ type, name: '' })),
-              outputs: []
-            }] as const
-
-            const encoded = encodeFunctionData({ abi, functionName: name, args })
-            this.html.renderCommandResult(encoded);
+            this.html.renderCommandResult(CLIParser.encodeCall(sig, values));
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
         case command === 'cast compute-address':
-        case command.startsWith('cast compute-address ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast compute-address ') && wantsHelp:
           this.html.renderCommandResult(HelpText.computeAddressHelp);
           return;
 
         case command.startsWith('cast compute-address '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          if (parts.length < 3) {
+          const { positional, options } = CLIParser.parseArguments(args, { values: ['nonce'] });
+          if (positional.length === 0) {
             this.html.renderCommandResult(HelpText.computeAddressHelp);
             return;
           }
-          const deployer = parts[2];
-          const nonce = parts[3] ? BigInt(parts[3]) : undefined;
+          const deployer = CLIParser.parseAddress(positional[0]);
+          const nonceArg = options.get('nonce') ?? positional[1];
+          const nonce = nonceArg !== undefined ? BigInt(nonceArg) : undefined;
 
           try {
             let computedAddress: EthjsAddress;
@@ -304,38 +228,42 @@ export class CommandRunner {
         }
 
         case command === 'cast create2':
-        case command.startsWith('cast create2 ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast create2 ') && wantsHelp:
           this.html.renderCommandResult(HelpText.create2Help);
           return;
 
         case command.startsWith('cast create2 '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          if (parts.length < 5) {
+          const { positional, options } = CLIParser.parseArguments(args, {
+            values: ['deployer', 'salt', 'init-code', 'init-code-hash'],
+            short: { '-d': 'deployer', '-s': 'salt', '-i': 'init-code' },
+          });
+          const deployer = options.get('deployer') ?? positional[0] ?? '0x4e59b44847b379578588920ca78fbf26c0b4956c';
+          const salt = (options.get('salt') ?? positional[1]) as Hex | undefined;
+          const initCode = (options.get('init-code') ?? positional[2]) as Hex | undefined;
+          const initCodeHash = options.get('init-code-hash') as Hex | undefined;
+          if (salt === undefined || (initCode === undefined && initCodeHash === undefined)) {
             this.html.renderCommandResult(HelpText.create2Help);
             return;
           }
-          const deployer = parts[2];
-          const salt = parts[3] as Hex;
-          const initCode = parts[4] as Hex;
 
           try {
-            const computedAddress = await LazyTevm.create2Address(
-              await LazyTevm.createAddress(deployer),
-              salt,
-              initCode
-            );
-
-            this.html.renderCommandResult(computedAddress.toString());
+            if (!isHex(salt) || size(salt) !== 32) throw new Error('Expected salt to be 32 bytes of hex');
+            const from = CLIParser.parseAddress(deployer);
+            const bytecodeHash = initCodeHash ?? (isHex(initCode) ? keccak256(initCode) : undefined);
+            if (!isHex(bytecodeHash) || size(bytecodeHash) !== 32) {
+              throw new Error('Expected init code to be hex, or an init code hash of 32 bytes');
+            }
+            this.html.renderCommandResult(getCreate2Address({ from, salt, bytecodeHash }));
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
 
-        case command.startsWith('cast gas-price ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast gp ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast gas-price ') && wantsHelp:
+        case command.startsWith('cast gp ') && wantsHelp:
           this.html.renderCommandResult(HelpText.gasPriceHelp);
           return;
 
@@ -354,79 +282,113 @@ export class CommandRunner {
           if ('error' in response && response.error !== undefined) {
             this.html.renderCommandResult(`Error: ${response.error.message}`);
           } else {
-            this.html.renderCommandResult(response.result);
+            // The RPC reports hex, but cast prints wei in decimal
+            this.html.renderCommandResult(hexToBigInt(response.result).toString());
           }
           return;
         }
 
 
-        case command.startsWith('cast balance ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast b ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast balance':
+        case command === 'cast b':
+        case command.startsWith('cast balance ') && wantsHelp:
+        case command.startsWith('cast b ') && wantsHelp:
           this.html.renderCommandResult(HelpText.balanceHelp);
           return;
 
         case command.startsWith('cast balance '):
         case command.startsWith('cast b '): {
           this.html.renderCommandLoading();
-          const balanceAddress = command.split(' ')[2];
-          if (!balanceAddress) {
+          const { positional: [who], options } = CLIParser.parseArguments(args, {
+            values: ['block', 'erc20'],
+            short: { '-B': 'block' },
+          });
+          if (!who) {
             this.html.renderCommandResult('Address is required for balance query');
             return;
           }
           try {
-            const balance = await node.getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(balanceAddress))).then(account => account?.balance ?? 0n);
-            this.html.renderCommandResult(balance.toString());
+            const balanceAddress = CLIParser.parseAddress(who);
+            const block = options.get('block');
+            const erc20 = options.get('erc20');
+            if (erc20 !== undefined) {
+              const token = CLIParser.parseAddress(erc20);
+              const result = await CallHandler.handleCallCommand(
+                node,
+                `cast call ${token} balanceOf(address) ${balanceAddress}${block ? ` --block ${block}` : ''}`,
+              );
+              if (!result.data || result.exceptionError || size(result.data) < 32) {
+                throw new Error(`${token} did not return a balance. Is it an ERC-20 contract on this network?`);
+              }
+              this.html.renderCommandResult(hexToBigInt(slice(result.data, 0, 32)).toString());
+              return;
+            }
+            const vm = await getVmAtBlock(node, block);
+            const account = await vm.stateManager.getAccount(await LazyTevm.createAddress(balanceAddress));
+            this.html.renderCommandResult((account?.balance ?? 0n).toString());
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
 
         case command === 'cast logs':
-        case command.startsWith('cast logs ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast logs ') && wantsHelp:
           this.html.renderCommandResult(HelpText.logsHelp);
           return;
 
         case command.startsWith('cast logs '): {
           this.html.renderCommandLoading();
-          const parts = command.split(' ');
-          let fromBlock, toBlock, address, topics;
-
-          // Parse options
-          for (let i = 2; i < parts.length; i++) {
-            switch (parts[i]) {
-              case '--from-block':
-                fromBlock = parts[++i];
-                break;
-              case '--to-block':
-                toBlock = parts[++i];
-                break;
-              case '--address':
-                address = parts[++i];
-                break;
-              default:
-                if (!topics) topics = [];
-                topics.push(parts[i]);
-            }
-          }
+          const { positional: [signatureOrTopic, ...rest], options } = CLIParser.parseArguments(args, {
+            values: ['from-block', 'to-block', 'address'],
+          });
 
           try {
-            // Get the forked block number as the default fromBlock
             const vm = await node.getVm();
-            const forkedBlock = vm.blockchain.blocksByTag.get('forked')!;
+            const block = async (name: string) => {
+              const tag = options.get(name);
+              if (tag === undefined) return undefined;
+              // Reports a block that is not on the fork. Otherwise the request below finds it in the cache.
+              if (/^\d/.test(tag)) await getBlock(vm, tag);
+              return CLIParser.parseBlockTag(tag);
+            };
+            const address = options.get('address');
 
-            const request: EthGetLogsJsonRpcRequest = {
+            // Topics filter by position. An empty topic matches anything.
+            let topics: (Hex | null)[] | undefined;
+            if (signatureOrTopic?.includes('(')) {
+              const event = CLIParser.parseEvent(signatureOrTopic);
+              const indexed = event.inputs.filter((input) => input.indexed);
+              if (rest.length > indexed.length) {
+                throw new Error(`Expected at most ${indexed.length} indexed arguments, but got ${rest.length}`);
+              }
+              topics = encodeEventTopics({
+                abi: [event],
+                eventName: event.name,
+                args: rest.map((value, i) => value === '' ? undefined : CLIParser.parseValue(indexed[i], value)),
+              } as any) as (Hex | null)[];
+              while (topics.at(-1) === null) topics.pop();
+            } else if (signatureOrTopic !== undefined) {
+              topics = [signatureOrTopic, ...rest].map((topic) => {
+                if (topic === '') return null;
+                if (!isHex(topic) || size(topic) !== 32) throw new Error(`Invalid topic: ${topic}`);
+                return topic;
+              });
+            }
+
+            const request = {
               jsonrpc: '2.0',
               id: 1,
               method: 'eth_getLogs',
               params: [{
-                fromBlock: fromBlock ?? forkedBlock.header.number,
-                toBlock: toBlock || 'latest',
-                address: address ? (await LazyTevm.createAddress(address)).toString() : undefined,
-                topics: topics?.length ? [topics] : undefined,
+                // Default to the forked block, or to genesis on the local chain
+                fromBlock: await block('from-block') ?? vm.blockchain.blocksByTag.get('forked')?.header.number ?? 0n,
+                toBlock: await block('to-block') ?? 'latest',
+                address: address === undefined ? undefined : CLIParser.parseAddress(address),
+                topics,
               }],
-            };
+            } as unknown as EthGetLogsJsonRpcRequest;
 
             const response = await ethGetLogsProcedure(node)(request);
 
@@ -437,28 +399,30 @@ export class CommandRunner {
             }
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
 
-        case command.startsWith('cast nonce ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast nonce':
+        case command.startsWith('cast nonce ') && wantsHelp:
           this.html.renderCommandResult(HelpText.nonceHelp);
           return;
 
         case command.startsWith('cast nonce '): {
           this.html.renderCommandLoading();
-          const address = command.split(' ')[2];
-          if (!address) {
+          const { positional: [who], block } = CLIParser.parseStateQuery(args, 1);
+          if (!who) {
             this.html.renderCommandResult('Address is required for nonce query');
             return;
           }
           try {
-            const nonce = await node.getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(address))).then(account => account?.nonce ?? 0n);
-            this.html.renderCommandResult(nonce.toString());
+            const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
+            const account = await getVmAtBlock(node, block).then(vm => vm.stateManager.getAccount(address));
+            this.html.renderCommandResult((account?.nonce ?? 0n).toString());
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error instanceof Error ? error.message : String(error)}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
         }
@@ -545,30 +509,8 @@ export class CommandRunner {
           this.html.renderCommandResult(HelpText.toWeiHelp);
           return;
 
-        case command.startsWith('cast balance ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast b ') && (command.includes('--help') || command.includes('-h')):
-          this.html.renderCommandResult(HelpText.balanceHelp);
-          return;
-
-        case command.startsWith('cast balance '):
-        case command.startsWith('cast b '):
-          this.html.renderCommandLoading();
-          const balanceAddress = command.split(' ')[2];
-          if (!balanceAddress) {
-            this.html.renderCommandResult('Address is required for balance query');
-            return;
-          }
-          try {
-            const balance = await node.getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(balanceAddress))).then(account => account?.balance ?? 0n);
-            this.html.renderCommandResult(balance.toString());
-          } catch (error) {
-            console.error(error);
-            this.html.renderCommandResult(`Error: ${error.message}`);
-          }
-          return;
-
-        case command.startsWith('cast block-number ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast bn ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast block-number ') && wantsHelp:
+        case command.startsWith('cast bn ') && wantsHelp:
           this.html.renderCommandResult(HelpText.blockNumberHelp);
           return;
 
@@ -578,8 +520,8 @@ export class CommandRunner {
           this.html.renderCommandResult(blockNumber.toString());
           return;
 
-        case command.startsWith('cast block ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast bl ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast block ') && wantsHelp:
+        case command.startsWith('cast bl ') && wantsHelp:
           this.html.renderCommandResult(HelpText.blockHelp);
           return;
 
@@ -593,38 +535,49 @@ export class CommandRunner {
         case command.startsWith('cast block '):
         case command.startsWith('cast bl '): {
           this.html.renderCommandLoading();
-          const blockTag = CLIParser.parseBlockTag(command.trim().split(' ').at(-1) as string);
-          const blockData = await node.getVm().then(vm => vm.blockchain.getBlockByTag(blockTag)).then(block => block.toJSON());
+          const blockData = await node.getVm().then(vm => getBlock(vm, args.at(-1))).then(block => block.toJSON());
           this.html.renderCommandResult(JSON.stringify(blockData, null, 2));
           return;
         }
 
         case command === 'cast call':
-        case command.startsWith('cast call ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast call ') && wantsHelp:
           this.html.renderCommandResult(HelpText.callHelp);
           return;
 
         case command.startsWith('cast call '):
           this.html.renderCommandLoading()
           const { trace, ...result } = await CallHandler.handleCallCommand(node, command)
-          this.html.renderCommandResult(JSON.stringify(result, null, 2), trace)
+          this.html.renderCommandResult(stringify(result), trace)
           return;
 
+        case command === 'cast access-list':
+        case command.startsWith('cast access-list ') && wantsHelp:
+          this.html.renderCommandResult(HelpText.accessListHelp);
+          return;
+
+        case command.startsWith('cast access-list '): {
+          this.html.renderCommandLoading()
+          const { accessList, exceptionError, executionGasUsed } = await CallHandler.handleCallCommand(node, `${command} --access-list`)
+          this.html.renderCommandResult(stringify({ accessList, exceptionError, executionGasUsed }))
+          return;
+        }
+
         case command === 'cast send':
-        case command.startsWith('cast send ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast send ') && wantsHelp:
           this.html.renderCommandResult(HelpText.sendHelp);
           return;
 
-        case command.startsWith('cast send '):
+        case command.startsWith('cast send '): {
           this.html.renderCommandLoading()
-          this.html.renderCommandResult(
-            stringifyWithBigInt(await SendHandler.handleSendCommand(node, command))
-          )
+          const { trace, ...result } = await SendHandler.handleSendCommand(node, command)
+          this.html.renderCommandResult(stringify(result), trace)
           return;
+        }
 
-        case command.startsWith('cast chain-id ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast ci ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast cid ') && (command.includes('--help') || command.includes('-h')):
+        case command.startsWith('cast chain-id ') && wantsHelp:
+        case command.startsWith('cast ci ') && wantsHelp:
+        case command.startsWith('cast cid ') && wantsHelp:
           this.html.renderCommandResult(HelpText.chainIdHelp);
           return;
 
@@ -634,106 +587,104 @@ export class CommandRunner {
           this.html.renderCommandResult(chainId.toString());
           return;
 
-        case command.startsWith('cast code ') && (command.includes('--help') || command.includes('-h')):
-        case command.startsWith('cast co ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast code':
+        case command === 'cast co':
+        case command.startsWith('cast code ') && wantsHelp:
+        case command.startsWith('cast co ') && wantsHelp:
           this.html.renderCommandResult(HelpText.codeHelp);
           return;
 
         case command.startsWith('cast code '):
-        case command.startsWith('cast co '):
+        case command.startsWith('cast co '): {
           this.html.renderCommandLoading();
-          const codeParts = command.split(' ');
-          if (codeParts.length < 3) {
-            throw new Error('Usage: cast code <ADDRESS>');
+          const { positional: [who], block } = CLIParser.parseStateQuery(args, 1);
+          if (who === undefined) {
+            throw new Error('Usage: cast code [--block <BLOCK>] <ADDRESS>');
           }
-          const address = codeParts[2] as `0x${string}`;
-          const code = await node.getVm().then(async vm => vm.stateManager.getContractCode(await LazyTevm.createAddress(address)));
-          this.html.renderCommandResult(`${code}`);
+          const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
+          const code = await getVmAtBlock(node, block).then(vm => vm.stateManager.getCode(address));
+          this.html.renderCommandResult(bytesToHex(code));
           return;
+        }
 
-        case command.startsWith('cast keccak ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast keccak':
+        case command.startsWith('cast keccak ') && wantsHelp:
           this.html.renderCommandResult(HelpText.keccakHelp);
           return;
 
         case command.startsWith('cast keccak '):
           this.html.renderCommandLoading();
-          const keccakParts = command.split(' ');
-          if (keccakParts.length < 3) {
-            throw new Error('Usage: cast keccak <DATA>');
+          if (args.length !== 1) {
+            throw new Error('Usage: cast keccak <DATA>. Quote data that contains spaces');
           }
-          const data = keccakParts.at(-1);
-          if (!data) {
-            throw new Error('No data provided for keccak hash');
-          }
-          const hash = keccak256(data as `0x`);
-          this.html.renderCommandResult(`${hash}`);
+          this.html.renderCommandResult(keccak256(args[0] as Hex));
           return;
 
-        case command.startsWith('cast storage ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast storage':
+        case command.startsWith('cast storage ') && wantsHelp:
           this.html.renderCommandResult(HelpText.storageHelp);
           return;
 
-        case command.startsWith('cast storage '):
+        case command.startsWith('cast storage '): {
           this.html.renderCommandLoading();
-          const storageParts = command.split(' ');
-          if (storageParts.length < 4) {
-            throw new Error('Usage: cast storage <ADDRESS> <SLOT>');
+          const { positional: [who, index], block } = CLIParser.parseStateQuery(args, 2);
+          if (index === undefined) {
+            throw new Error('Usage: cast storage [--block <BLOCK>] <ADDRESS> <SLOT>');
           }
-          const storageAddress = storageParts[2] as `0x${string}`;
-          let slot = storageParts[3] as `0x${string}`;
-          if (!slot.startsWith('0x')) {
-            slot = numberToHex(BigInt(slot), { size: 32 });
-          } else {
-            slot = numberToHex(hexToBigInt(slot), { size: 32 })
-          }
-          const storageValue = await node.getVm().then(async vm => vm.stateManager.getContractStorage(await LazyTevm.createAddress(storageAddress), hexToBytes(slot)));
-          this.html.renderCommandResult(`${storageValue}`);
+          const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
+          const slot = hexToBytes(numberToHex(BigInt(index), { size: 32 }));
+          const value = await getVmAtBlock(node, block).then(vm => vm.stateManager.getStorage(address, slot));
+          // Leading zeros are trimmed in the state manager
+          this.html.renderCommandResult(pad(bytesToHex(value), { size: 32 }));
           return;
+        }
 
-        case command.startsWith('cast receipt ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast receipt':
+        case command.startsWith('cast receipt ') && wantsHelp:
           this.html.renderCommandResult(HelpText.receiptHelp);
           return;
 
-        case command.startsWith('cast receipt '):
+        case command.startsWith('cast receipt '): {
           this.html.renderCommandLoading();
-          const txParts = command.split(' ');
-          if (txParts.length < 3) {
-            throw new Error('Usage: cast tx <TX_HASH>');
+          const txHash = args[0] as Hex;
+          if (!isHex(txHash) || size(txHash) !== 32) {
+            throw new Error('Usage: cast receipt <TX_HASH>');
           }
-          const txHash = txParts[2] as `0x${string}`;
-          const receipt = await node.getReceiptsManager().then(manager => manager.getReceiptByTxHash(hexToBytes(txHash)));
+          // Transactions that were not sent from here are only known to the RPC
+          const receipt = SendHandler.getReceipt(node, txHash) ?? await node.forkTransport?.request({
+            method: 'eth_getTransactionReceipt',
+            params: [txHash],
+          });
           if (!receipt) {
             throw new Error('Transaction receipt not found');
           }
-          this.html.renderCommandResult(`${JSON.stringify(receipt, null, 2)}`);
+          this.html.renderCommandResult(stringify(receipt));
           return;
+        }
 
-        case command.startsWith('cast sig ') && (command.includes('--help') || command.includes('-h')):
+        case command === 'cast sig':
+        case command.startsWith('cast sig ') && wantsHelp:
           this.html.renderCommandResult(HelpText.sigHelp);
           return;
 
-        case command.startsWith('cast sig '):
+        case command.startsWith('cast sig '): {
           this.html.renderCommandLoading();
-          const sigParts = command.split(' ');
-          if (sigParts.length < 3) {
-            throw new Error('Usage: cast sig <SIGNATURE>');
-          }
-          const signature = sigParts.slice(2).join(' ');
           try {
-            const selector = keccak256(signature as Hex).slice(0, 10);
-            this.html.renderCommandResult(selector);
+            // Join the rest so an unquoted signature may contain spaces
+            this.html.renderCommandResult(toFunctionSelector(CLIParser.parseFunction(args.join(' '))));
           } catch (error) {
             console.error(error);
-            this.html.renderCommandResult(`Error: ${error.message}`);
+            this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
           }
           return;
+        }
 
         default:
           throw new Error(`Unknown command: ${command}. Try running cast --help`);
       }
     } catch (error) {
       console.error(error);
-      this.html.renderCommandResult(`Error: ${error.message}`);
+      this.html.renderCommandResult(`Error: ${errorMessage(error)}`);
     }
   }
 }

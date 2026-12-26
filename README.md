@@ -18,7 +18,7 @@ It's goal is:
 - Command history functionality
 - Execution of various Ethereum commands, including:
   - `cast block`
-  - `cast tx`
+  - `cast receipt`
   - `cast call`
   - `cast send`
   - `cast chain-id`
@@ -47,14 +47,15 @@ This website is built using just good old fashioned html and vanilla js
 To run this project locally:
 
 1. Clone the repository
-2. Install dependencies with `npm install`
-3. Start the development server with `npm run dev`
+2. Install dependencies with `pnpm install`. Other package managers ignore the version overrides in `pnpm-workspace.yaml` and install an incompatible EVM.
+3. Start the development server with `pnpm dev`
 4. Open the provided localhost URL in your browser
+5. Run the tests with `bun test`
 
 ## Files
 
 - `index.html`: The main HTML file that structures the web application's layout and includes necessary scripts and styles.
-- `main.css`: The stylesheet that defines the application's appearance, including responsive design and animations.
+- `index.css`: The stylesheet that defines the application's appearance, including responsive design and animations.
 - `src/main.ts`: The primary TypeScript file that initializes the application, setting up storage, nodes, HTML rendering, command runner, and event listeners.
 - `src/Nodes.ts`: Manages the creation and handling of Tevm nodes for different networks.
 - `src/Storage.ts`: Handles local storage operations, including Fork URL management and command history.
@@ -75,7 +76,7 @@ Contributions are welcome! Please feel free to submit a Pull Request. Especially
 
 #### Adding or updating a command
 
-Check [src/CommandRunner.ts](./src/CommandRunner.ts]
+Check [src/CommandRunner.ts](./src/CommandRunner.ts)
 
 ## License
 
