@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import type { TevmNode } from 'tevm';
 import { createAddress } from 'tevm/address';
-import { encodeAbiParameters, getAddress, hexToBytes, keccak256, numberToHex, padHex, size, stringToBytes, type Hex } from 'viem';
+import { encodeAbiParameters, getAddress, hexToBytes, keccak256, numberToHex, padHex, parseAbiParameters, size, stringToBytes, type Hex } from 'viem';
 import { CommandRunner } from './CommandRunner';
 import { Html } from './Html';
 import { LazyTevm } from './LazyTevm';
@@ -105,6 +105,27 @@ describe('signature and ABI commands', () => {
     assert.match(await run(node, 'cast calldata f(bool) yes'), /Invalid bool: yes/);
     assert.match(await run(node, 'cast calldata f(bytes) hello'), /Invalid bytes: hello/);
   });
+
+  const nestedCases: [string, string, string, unknown][] = [
+    ['string matrix', 'string[][]', '[["a","b"]]', [['a', 'b']]],
+    ['tuple array', '(string,uint256)[]', '[("a",1)]', [['a', 1n]]],
+    ['empty string', 'string[]', '[""]', ['']],
+    ['literal spaces', 'string[]', '[ " a " ]', [' a ']],
+    ['quoted comma', 'string[][]', '[["one,two","three"]]', [['one,two', 'three']]],
+    ['literal punctuation', 'string[][]', '[["(","[","]"]]', [['(', '[', ']']]],
+    ['mixed empty groups', 'string[][]', '[[""],[]]', [[''], []]],
+    ['multiple tuples', '(string,bool)[]', '[("a",true),("b",false)]', [['a', true], ['b', false]]],
+    ['array in tuple', '(string[],string)', '(["a","b"],"c,d")', [['a', 'b'], 'c,d']],
+    ['fixed inner array', 'string[2][]', '[["α","β"]]', [['α', 'β']]],
+  ];
+  for (const [name, type, text, value] of nestedCases) {
+    it(`encodes ${name} through both ABI commands`, async () => {
+      const expected = encodeAbiParameters(parseAbiParameters(type), [value]);
+      const args = `f(${type}) '${text}'`;
+      assert.equal(await run(node, `cast abi-encode ${args}`), expected);
+      assert.equal((await run(node, `cast calldata ${args}`)).slice(10), expected.slice(2));
+    });
+  }
 
   it('decodes input data, output data and structs', async () => {
     const data = encodeAbiParameters([{ type: 'uint256' }, { type: 'bool' }], [7n, true]);

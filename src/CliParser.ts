@@ -219,31 +219,36 @@ export class CLIParser {
     if (!text.startsWith(open) || !text.endsWith(close)) {
       throw new Error(`Expected a value like ${open}a,b${close}, but got ${value}`);
     }
+    const body = text.slice(1, -1).trim();
+    if (!body) return [];
     const items: string[] = [];
-    let current = '';
+    let start = 0;
     let depth = 0;
     let quote: string | undefined;
-    for (const char of text.slice(1, -1)) {
+    for (let i = 0; i < body.length; i++) {
+      const char = body[i];
       if (quote) {
         if (char === quote) quote = undefined;
-        else current += char;
         continue;
       }
       if (char === '"' || char === "'") {
         quote = char;
-        // Nested groups are split again, so only the innermost level drops quotes
-        if (depth === 0) continue;
+        continue;
       }
       if (char === '[' || char === '(') depth++;
       if (char === ']' || char === ')') depth--;
       if (char === ',' && depth === 0) {
-        items.push(current.trim());
-        current = '';
-      } else {
-        current += char;
+        items.push(body.slice(start, i));
+        start = i + 1;
       }
     }
     if (depth !== 0 || quote) throw new Error(`Unbalanced value: ${value}`);
-    return items.length === 0 && !current.trim() ? [] : [...items, current.trim()];
+    items.push(body.slice(start));
+    // Leave quotes inside nested groups intact until their own split.
+    return items.map((item) => {
+      const token = item.trim();
+      const first = token[0];
+      return (first === '"' || first === "'") && token.endsWith(first) ? token.slice(1, -1) : token;
+    });
   }
 }
