@@ -22,3 +22,12 @@ describe('ABI groups', () => {
     });
   }
 });
+
+it('empty inline option values leave following arguments intact', () => {
+  const { positional, options } = CLIParser.parseArguments(
+    ['--from=', '--trace', 'recipient'],
+    { flags: ['trace'], values: ['from'] },
+  );
+  assert.deepEqual(positional, ['recipient']);
+  assert.deepEqual(options, new Map([['from', ''], ['trace', 'true']]));
+});
