@@ -1,4 +1,5 @@
 import type { Hex } from "viem";
+import type { StructLog, Trace } from "./execution";
 
 /**
  * Represents the HTML elements and rendering methods for the CLI interface.
@@ -65,7 +66,7 @@ export class Html {
     this.skeletonLoader.hidden = false;
   };
 
-  public readonly renderCommandResult = (content: string, trace?: any) => {
+  public readonly renderCommandResult = (content: string, trace?: Trace) => {
     this.resetCopy(!content);
     this.skeletonLoader.hidden = true;
     this.output.hidden = !content;
@@ -138,7 +139,7 @@ export class Html {
     }
   }
 
-  public readonly renderTrace = (trace: any) => {
+  public readonly renderTrace = (trace: Trace) => {
     const views = document.createElement('div');
     views.className = 'trace-views';
     views.setAttribute('role', 'group');
@@ -167,7 +168,7 @@ export class Html {
         const pre = document.createElement('pre');
         pre.textContent = label === 'JSON'
           ? JSON.stringify(trace, (_, value) => typeof value === 'bigint' ? String(value) : value, 2)
-          : this.createTraceTextView(trace.structLogs);
+          : this.createTraceTextView(trace);
         container.replaceChildren(pre);
       }
       container.scrollTo(0, 0);
@@ -176,7 +177,7 @@ export class Html {
     this.traceOutput.replaceChildren(views, container);
   };
 
-  private createTraceTreeView(structLogs: any[]): HTMLElement {
+  private createTraceTreeView(structLogs: StructLog[]): HTMLElement {
     const table = document.createElement('table');
     table.className = 'trace-table';
 
@@ -189,12 +190,11 @@ export class Html {
     });
 
     const tbody = table.createTBody();
-    structLogs.forEach((log, index) => {
+    structLogs.forEach(log => {
       const row = tbody.insertRow();
       row.className = `depth-${log.depth} op-${log.op.toLowerCase()}`;
 
-      const gasUsed = index > 0 ? structLogs[index - 1].gas - log.gas : 0;
-      const cells = [log.pc, `${gasUsed}/${log.gas}`, log.op, log.stack?.join(', '),
+      const cells = [log.pc, `${log.gasCost}/${log.gas}`, log.op, log.stack?.join(', '),
         log.memory ? this.formatMemory(String(log.memory)) : '', log.address ? String(log.address) : ''];
       for (const value of cells) row.insertCell().textContent = String(value ?? '');
     });
@@ -202,27 +202,24 @@ export class Html {
     return table;
   }
 
-  private createTraceTextView(structLogs: any[]): string {
+  private createTraceTextView(trace: Trace): string {
     let output = 'Traces:\n';
-    let gasUsed = 0;
 
-    structLogs.forEach((log, index) => {
+    trace.structLogs.forEach(log => {
       const indent = '  '.repeat(log.depth);
       if (log.op === 'CALL' || log.op === 'STATICCALL' || log.op === 'DELEGATECALL') {
         const prefix = log.depth > 0 ? '├─ ' : '';
-        output += `${indent}${prefix}[${gasUsed}] ${log.op} ${log.stack?.at(-2) ?? ''}\n`;
+        output += `${indent}${prefix}[${log.gasCost}] ${log.op} ${log.stack?.at(-2) ?? ''}\n`;
       } else if (log.op === 'RETURN' || log.op === 'REVERT') {
         output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${this.readReturnData(log)}\n`;
       }
-
-      gasUsed += index > 0 ? Number(structLogs[index - 1].gas - log.gas) : 0;
     });
 
-    return output + `\nGas used: ${gasUsed}`;
+    return output + `\nGas used: ${trace.gas}`;
   }
 
   /** RETURN and REVERT take a memory offset and size from the stack, not the data itself */
-  private readReturnData(log: any): string {
+  private readReturnData(log: StructLog): string {
     const offset = Number(log.stack?.at(-1) ?? 0);
     const size = Number(log.stack?.at(-2) ?? 0);
     const data = String(log.memory ?? '0x').slice(2 + offset * 2, 2 + (offset + size) * 2);

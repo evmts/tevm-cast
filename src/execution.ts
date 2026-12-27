@@ -163,7 +163,8 @@ export const withTrace = async <T extends Pick<EvmResult, 'execResult'>>(
       address: step.address.toString(),
       pc: step.pc,
       op: step.opcode.name,
-      gasCost: (BigInt(step.opcode.fee) + (step.opcode.dynamicFee ?? 0n)).toString(),
+      // The EVM step hook includes the base fee in dynamicFee.
+      gasCost: (step.opcode.dynamicFee ?? step.opcode.fee).toString(),
       gas: step.gasLeft.toString(),
       depth: step.depth,
       stack: step.stack.map((item) => numberToHex(item)),

@@ -40,7 +40,7 @@ export class CommandRunner {
         case command.startsWith('cast 4byte '):
           this.html.renderCommandLoading();
           const fetchFunctionSig = new FetchFunctionSignature();
-          const [selector] = args;
+          const [selector] = CLIParser.parsePositional(args, 1);
           if (!selector) {
             this.html.renderCommandResult('Selector is required for 4byte query');
             return;
@@ -299,10 +299,11 @@ export class CommandRunner {
         case command.startsWith('cast balance '):
         case command.startsWith('cast b '): {
           this.html.renderCommandLoading();
-          const { positional: [who], options } = CLIParser.parseArguments(args, {
+          const { positional, options } = CLIParser.parseArguments(args, {
             values: ['block', 'erc20'],
             short: { '-B': 'block' },
           });
+          const [who] = CLIParser.parsePositional(positional, 1);
           if (!who) {
             this.html.renderCommandResult('Address is required for balance query');
             return;
@@ -535,7 +536,8 @@ export class CommandRunner {
         case command.startsWith('cast block '):
         case command.startsWith('cast bl '): {
           this.html.renderCommandLoading();
-          const blockData = await node.getVm().then(vm => getBlock(vm, args.at(-1))).then(block => block.toJSON());
+          const [blockTag] = CLIParser.parsePositional(args, 1);
+          const blockData = await node.getVm().then(vm => getBlock(vm, blockTag)).then(block => block.toJSON());
           this.html.renderCommandResult(JSON.stringify(blockData, null, 2));
           return;
         }
@@ -646,7 +648,7 @@ export class CommandRunner {
 
         case command.startsWith('cast receipt '): {
           this.html.renderCommandLoading();
-          const txHash = args[0] as Hex;
+          const [txHash] = CLIParser.parsePositional(args, 1);
           if (!isHex(txHash) || size(txHash) !== 32) {
             throw new Error('Usage: cast receipt <TX_HASH>');
           }

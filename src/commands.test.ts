@@ -222,6 +222,16 @@ describe('account and block commands', () => {
     }
   });
 
+  for (const command of [
+    `balance ${BOB}`, `b -B latest ${BOB} --erc20 ${ALICE}`, 'block 15', 'bl 15',
+    `receipt ${ZERO_WORD}`, `r ${ZERO_WORD}`, '4byte 0xa9059cbb',
+  ]) {
+    it(`rejects trailing arguments and unsupported options for cast ${command}`, async () => {
+      assert.equal(await run(node, `cast ${command} latest`), 'Error: Unexpected argument: latest');
+      assert.equal(await run(node, `cast ${command} --extra`), 'Error: Unknown option: --extra');
+    });
+  }
+
   it('prints the gas price in decimal like Foundry', async () => {
     for (const name of ['gas-price', 'gp']) {
       assert.equal(await run(node, `cast ${name}`), '1000000000', name);
@@ -274,6 +284,8 @@ describe('cast call', () => {
     assert.equal(rendered.trace, undefined);
     await runJson(node, `cast call ${contracts.caller.address} "who()" --trace`);
     assert.deepEqual(rendered.trace?.structLogs.map((log: any) => log.op), ['CALLER', 'PUSH0', 'MSTORE', 'PUSH1', 'PUSH0', 'RETURN']);
+    assert.deepEqual(rendered.trace.structLogs.map((log: any) => log.gasCost), ['2', '2', '6', '3', '2', '0']);
+    assert.equal(rendered.trace.gas, '15');
   });
 
   it('runs --impersonate-transaction without publishing it', async () => {
@@ -598,23 +610,26 @@ describe('forked networks', () => {
 });
 
 describe('trace text view', () => {
-  it('shows returned data and nests by call depth', () => {
+  it('uses opcode costs across call depths and includes the final opcode in total gas', () => {
     const memory = `0x${word(1).slice(2)}${word(2).slice(2)}`;
-    const text = (Html.prototype as any).createTraceTextView([
-      // The first callee has no code, so no RETURN step follows it
-      { op: 'CALL', depth: 0, gas: '100', stack: ['0x0', '0xaaaa', '0x64'], memory: '0x' },
-      { op: 'STATICCALL', depth: 0, gas: '90', stack: ['0x0', '0xbbbb', '0x64'], memory: '0x' },
-      { op: 'RETURN', depth: 1, gas: '50', stack: ['0x20', '0x20'], memory },
-      { op: 'REVERT', depth: 0, gas: '40', stack: ['0x4', '0x40'], memory },
-    ]);
+    const text = (Html.prototype as any).createTraceTextView({
+      gas: '23',
+      structLogs: [
+        // The first callee has no code, so no RETURN step follows it
+        { op: 'CALL', depth: 0, gas: '100', gasCost: '8', stack: ['0x0', '0xaaaa', '0x64'], memory: '0x' },
+        { op: 'STATICCALL', depth: 0, gas: '92', gasCost: '12', stack: ['0x0', '0xbbbb', '0x5'], memory: '0x' },
+        { op: 'RETURN', depth: 1, gas: '5', gasCost: '0', stack: ['0x20', '0x20'], memory },
+        { op: 'REVERT', depth: 0, gas: '80', gasCost: '3', stack: ['0x4', '0x40'], memory },
+      ],
+    });
     assert.equal(text, [
       'Traces:',
-      '[0] CALL 0xaaaa',
-      '[0] STATICCALL 0xbbbb',
+      '[8] CALL 0xaaaa',
+      '[12] STATICCALL 0xbbbb',
       `    └─ ← [Return] ${word(2)}`,
       '  └─ ← [Reverted] 0x00000000',
       '',
-      'Gas used: 60',
+      'Gas used: 23',
     ].join('\n'));
   });
 });
