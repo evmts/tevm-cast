@@ -86,6 +86,10 @@ export class CallHandler {
 
     if ('receipt' in result) {
       return {
+        ...(reportAccessList ? {
+          exceptionError: result.execResult.exceptionError,
+          executionGasUsed: result.execResult.executionGasUsed.toString(),
+        } : {}),
         receipt: { ...result.receipt, logs: formatLogs(result.receipt.logs) },
         accessList: formatAccessList(result.accessList ?? []),
         trace,

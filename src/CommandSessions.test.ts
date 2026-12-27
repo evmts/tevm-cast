@@ -352,6 +352,31 @@ describe('execution results, rollback and diagnostics', () => {
     assert.equal(await s.slot(0), word(0));
   });
 
+  it('impersonated access-list reports the revert and execution gas with or without tracing', async () => {
+    const s = await session(revertWrite);
+    const command = `access-list ${target} --impersonate-transaction ${BOB}`;
+    const result = await s.json(command);
+    assert.equal(result.exceptionError?.error, 'revert');
+    assert.ok(BigInt(result.executionGasUsed) > 0n);
+    assert.equal('receipt' in result, false);
+    assert.equal(s.history.at(-1)?.trace, undefined);
+    assert.deepEqual(await s.json(`${command} --trace`), result);
+    assert.equal(s.trace().failed, true);
+    assert.equal(s.trace().gas, result.executionGasUsed);
+    assert.equal(await s.run(`nonce ${BOB}`), '0');
+    assert.equal(await s.slot(0), word(0));
+  });
+
+  it('impersonated access-list reports gas on success without exposing a receipt', async () => {
+    const s = await session(put);
+    const result = await s.json(`al ${target} put(uint256,uint256) 1 7 --impersonate-transaction ${BOB}`);
+    assert.deepEqual(Object.keys(result).sort(), ['accessList', 'executionGasUsed']);
+    assert.ok(BigInt(result.executionGasUsed) > 0n);
+    assert.deepEqual(result.accessList, [{ address: target, storageKeys: [word(1)] }]);
+    assert.equal(await s.slot(1), word(0));
+    assert.equal(await s.run(`nonce ${BOB}`), '0');
+  });
+
   it('access-list estimation follows dynamic calldata instead of reusing the previous slot', async () => {
     const s = await session(put);
     await s.json(`access-list ${target} put(uint256,uint256) 1 7`);
