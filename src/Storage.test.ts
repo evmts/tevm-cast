@@ -36,4 +36,33 @@ describe('stored command history', () => {
       assert.deepEqual(storage.getStoredHistory(), history);
     }
   });
+
+  const commands = Array.from({ length: 302 }, (_, index) =>
+    index % 7 === 0 ? 'cast call "repeated π"' : 'cast block ' + index,
+  );
+
+  it('stores exactly the most recent 100 commands without mutating caller history', () => {
+    for (let n = 0; n <= commands.length; n++) {
+      const history = commands.slice(0, n);
+      const expected = history.filter((_, i) => i + 100 >= n);
+      storage.setStoredHistory(history);
+      assert.deepEqual(storage.getStoredHistory(), expected);
+      assert.deepEqual(history, commands.slice(0, n));
+      assert.deepEqual(JSON.parse(localStorage.getItem('commandHistory')!), expected);
+    }
+  });
+
+  it('produces the same saved history across session boundaries as a single write', () => {
+    for (const total of [0, 1, 99, 100, 101, 199, 200, 201, 302]) {
+      const input = commands.slice(0, total);
+      storage.setStoredHistory(input);
+      const baseline = storage.getStoredHistory();
+      for (let split = 0; split <= total; split++) {
+        storage.setStoredHistory(input.slice(0, split));
+        const restored = new Storage().getStoredHistory();
+        storage.setStoredHistory(restored.concat(input.slice(split)));
+        assert.deepEqual(storage.getStoredHistory(), baseline);
+      }
+    }
+  });
 });
