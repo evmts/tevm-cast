@@ -104,32 +104,19 @@ export class EventListeners {
             const requestId = ++latestRequestId;
             const newUrl = html.rpcUrlDiv.value.trim();
             const currentNetwork = nodes.network;
-            const previousUrl = await storage.getStoredUrl(currentNetwork);
-            if (requestId !== latestRequestId) {
-                return;
-            }
-            if (!newUrl) {
-                html.rpcUrlDiv.value = previousUrl;
-                return;
-            }
-            const existing = nodes.getCachedNode(currentNetwork);
-            if (newUrl === previousUrl && existing?.node.status === 'READY') {
-                return;
-            }
             try {
                 html.networkStatus.textContent = 'Connecting…';
                 const { node } = await nodes.updateRpcUrl(currentNetwork, newUrl);
-                if (requestId !== latestRequestId) {
-                    return;
-                }
-                html.rpcUrlDiv.value = newUrl;
+                if (requestId !== latestRequestId) return;
+                const url = newUrl || await storage.getStoredUrl(currentNetwork);
+                if (requestId !== latestRequestId) return;
+                html.rpcUrlDiv.value = url;
                 await updateNetworkInfo(node, requestId);
             } catch {
-                if (requestId !== latestRequestId) {
-                    return;
-                }
-                // Revert to the previously stored URL
-                html.rpcUrlDiv.value = previousUrl;
+                if (requestId !== latestRequestId) return;
+                const storedUrl = await storage.getStoredUrl(currentNetwork);
+                if (requestId !== latestRequestId) return;
+                html.rpcUrlDiv.value = storedUrl;
                 html.networkStatus.textContent = 'Connection failed';
                 html.renderCommandResult(connectionErrorMessage);
             }

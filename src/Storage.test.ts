@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { Storage } from './Storage';
 
-describe('stored command history', () => {
+describe('local storage', () => {
   const original = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   const storage = new Storage();
 
@@ -21,6 +21,29 @@ describe('stored command history', () => {
     if (original) Object.defineProperty(globalThis, 'localStorage', original);
     else Reflect.deleteProperty(globalThis, 'localStorage');
   });
+
+  for (const [network, legacy] of [
+    ['mainnet', 'https://cloudflare-eth.com'],
+    ['optimism', 'https://mainnet.optimism.io'],
+    ['base', 'https://mainnet.base.org'],
+  ] as const) {
+    it(`migrates only the original ${network} default and leaves custom URLs intact`, async () => {
+      const current = await storage.getStoredUrl(network);
+      await storage.setStoredUrl(network, legacy);
+      await storage.setStoredUrl('custom', legacy);
+      storage.migrateLocalStorage();
+      assert.equal(localStorage.getItem(`rpcUrl_${network}`), current);
+      storage.migrateLocalStorage();
+      assert.equal(await storage.getStoredUrl(network), current);
+      assert.equal(await storage.getStoredUrl('custom'), legacy);
+
+      for (const url of [legacy + '.example', legacy + '/private', legacy + '?key=mine', 'https://rpc.example/' + legacy]) {
+        await storage.setStoredUrl(network, url);
+        storage.migrateLocalStorage();
+        assert.equal(await storage.getStoredUrl(network), url);
+      }
+    });
+  }
 
   for (const raw of [null, '[', 'null', '{}', '["cast bn",42]']) {
     it(`repairs ${raw === null ? 'missing history' : raw} on startup`, () => {

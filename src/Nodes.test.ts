@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
+import { EventListeners } from './EventListeners';
 import { Nodes } from './Nodes';
 import type { Storage } from './Storage';
 
@@ -8,6 +9,7 @@ describe('Nodes under concurrent use', () => {
   let connections: { url: string; node: any; succeed: () => void; fail: () => void }[];
   let storedUrl: string;
   let nodes: Nodes;
+  let storage: Storage;
 
   /** Waits for the nth connection attempt */
   const connection = async (index: number) => {
@@ -22,10 +24,13 @@ describe('Nodes under concurrent use', () => {
       const node: any = { url, ready: async () => true };
       connections.push({ url, node, succeed: () => resolve(node), fail: () => reject(new Error('unreachable')) });
     });
-    nodes = new Nodes({
+    storage = {
       getStoredUrl: async () => storedUrl,
       setStoredUrl: async (_: string, url: string) => { storedUrl = url; },
-    } as unknown as Storage, 'custom');
+      getStoredHistory: () => [],
+      setStoredHistory: () => {},
+    } as unknown as Storage;
+    nodes = new Nodes(storage, 'custom');
   });
 
   afterEach(() => {
@@ -100,6 +105,61 @@ describe('Nodes under concurrent use', () => {
 
       assert.equal((await used).node, outcome === 'fail' ? previous.node : next.node);
       assert.equal(storedUrl, outcome === 'fail' ? 'http://old' : 'http://latest');
+    });
+  }
+
+  for (const reverted of ['http://old', '   ']) {
+    it(`keeps the original fork when reverting a connecting RPC to ${reverted.trim() || 'blank'}`, async () => {
+      const initial = nodes.custom();
+      const old = await connection(0);
+      old.node.status = 'READY';
+      old.node.getVm = async () => ({
+        common: { id: 42 },
+        blockchain: { getCanonicalHeadBlock: async () => ({ header: { number: 7, gasLimit: 30 } }) },
+      });
+      old.succeed();
+      await initial;
+
+      const handlers: Record<string, () => Promise<void>> = {};
+      const element = { addEventListener() {} };
+      const addEventListener = (type: string, fn: () => Promise<void>) => { handlers[type] = fn; };
+      const html = {
+        networkSelect: element, helpIcon: element, historyDropdown: element, exampleButton: element,
+        networkInfo: { style: {} }, networkStatus: { textContent: 'Connected' },
+        chainIdCell: { textContent: '42' }, baseFeeCell: {}, gasLimitCell: {}, forkBlockCell: {},
+        output: {}, commandInput: { value: 'chain-id' },
+        renderHistoryDropdown() {}, renderCommandLoading() {},
+        rpcUrlDiv: { value: 'http://new', style: {}, addEventListener },
+        runButton: { addEventListener },
+      };
+      const targets: unknown[] = [];
+      const runner = { runCommand: (node: unknown) => targets.push(node) };
+      new EventListeners(nodes, storage, html as any, runner as any).addEventListeners();
+
+      const edit = handlers.blur();
+      const next = await connection(1);
+      const started = Promise.withResolvers<void>();
+      const ready = Promise.withResolvers<void>();
+      next.node.ready = () => { started.resolve(); return ready.promise; };
+      next.succeed();
+      await started.promise;
+      const queued = handlers.click();
+      html.rpcUrlDiv.value = reverted;
+      await handlers.blur();
+      // The queued command need not wait for the superseded RPC to respond.
+      await new Promise<void>(resolve => setImmediate(resolve));
+      assert.deepEqual(targets, [old.node]);
+      ready.resolve();
+      await Promise.all([queued, edit]);
+      await handlers.click();
+
+      assert.equal(storedUrl, 'http://old');
+      assert.equal(nodes.getCachedNode('custom')?.node, old.node);
+      assert.deepEqual(targets, [old.node, old.node]);
+      assert.equal(html.rpcUrlDiv.value, storedUrl);
+      assert.equal(html.networkStatus.textContent, 'Connected');
+      assert.equal(html.chainIdCell.textContent, '42');
+      assert.equal(connections.length, 2);
     });
   }
 

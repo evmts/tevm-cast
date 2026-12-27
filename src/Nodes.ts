@@ -28,7 +28,7 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
   public network: SupportedNetwork;
   private nodes: Partial<Record<SupportedNetwork, NodeEntry>> = {};
   private pendingNodes: Partial<Record<SupportedNetwork, Promise<NodeEntry>>> = {};
-  private pendingRpcUpdates: Partial<Record<SupportedNetwork, Promise<NodeEntry>>> = {};
+  private pendingRpcUpdates: Partial<Record<SupportedNetwork, PromiseWithResolvers<void>>> = {};
 
   constructor(storage: Storage, network: SupportedNetwork = 'mainnet') {
     this.storage = storage;
@@ -66,31 +66,36 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
     };
   }
 
-  public updateRpcUrl(network: SupportedNetwork, rpcUrl: string): Promise<NodeEntry> {
-    const update: Promise<NodeEntry> = this.connectToRpcUrl(network, rpcUrl, () => this.pendingRpcUpdates[network] === update)
-      .finally(() => {
-        if (this.pendingRpcUpdates[network] === update) delete this.pendingRpcUpdates[network];
-      });
+  public async updateRpcUrl(network: SupportedNetwork, rpcUrl: string): Promise<NodeEntry> {
+    // Wake queued commands so they follow the latest edit even if the old RPC hangs.
+    this.pendingRpcUpdates[network]?.resolve();
+    const update = Promise.withResolvers<void>();
     this.pendingRpcUpdates[network] = update;
-    return update;
-  }
+    try {
+      const previousUrl = await this.storage.getStoredUrl(network);
+      const url = rpcUrl || previousUrl;
+      const existing = this.nodes[network];
+      if (url === previousUrl && existing?.node.status === 'READY') return existing;
 
-  private async connectToRpcUrl(network: SupportedNetwork, rpcUrl: string, isLatest: () => boolean): Promise<NodeEntry> {
-    const entry = await this.createNodeForNetwork(network, rpcUrl);
-    await entry.node.ready();
-    if (isLatest()) {
-      await this.storage.setStoredUrl(network, rpcUrl);
-      this.nodes[network] = entry;
-      // A node still connecting to the previous URL must not replace this one
-      delete this.pendingNodes[network];
+      const entry = await this.createNodeForNetwork(network, url);
+      await entry.node.ready();
+      if (this.pendingRpcUpdates[network] === update) {
+        await this.storage.setStoredUrl(network, url);
+        this.nodes[network] = entry;
+        // A node still connecting to the previous URL must not replace this one
+        delete this.pendingNodes[network];
+      }
+      return entry;
+    } finally {
+      if (this.pendingRpcUpdates[network] === update) delete this.pendingRpcUpdates[network];
+      update.resolve();
     }
-    return entry;
   }
 
   private async getEntry(network: SupportedNetwork): Promise<NodeEntry> {
     // Another edit can supersede the one we are waiting for. A failed edit keeps the previous node.
     while (this.pendingRpcUpdates[network]) {
-      await this.pendingRpcUpdates[network].catch(() => {});
+      await this.pendingRpcUpdates[network].promise;
     }
     const cached = this.nodes[network];
     if (cached) return cached;

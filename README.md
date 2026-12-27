@@ -34,7 +34,7 @@ It's goal is:
 3. Click the "Run" button or press Enter to execute the command.
 4. View the output in the result area below.
 
-Commands wait for the latest RPC URL edit to finish. If the connection fails, the previous URL stays active.
+Commands wait for the latest RPC URL edit to finish. Clear the field or restore the saved URL to cancel a pending change and keep your current fork. If the connection fails, the previous URL stays active.
 If saved command history is unreadable or contains invalid entries, the app resets it to `cast --help` on startup.
 
 ## Technical Stack

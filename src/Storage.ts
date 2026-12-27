@@ -24,20 +24,15 @@ const alchemyUrls = {
 export class Storage {
 
   migrateLocalStorage() {
-    const mainnetUrl = localStorage.getItem('rpcUrl_mainnet');
-    const optimismUrl = localStorage.getItem('rpcUrl_optimism');
-    const baseUrl = localStorage.getItem('rpcUrl_base');
-
-    if (mainnetUrl && mainnetUrl.includes('cloudflare')) {
-      localStorage.setItem('rpcUrl_mainnet', alchemyUrls.mainnet);
-    }
-
-    if (optimismUrl && optimismUrl.includes('mainnet.optimism.io')) {
-      localStorage.setItem('rpcUrl_optimism', alchemyUrls.optimism);
-    }
-
-    if (baseUrl && baseUrl.includes('https://mainnet.base.org')) {
-      localStorage.setItem('rpcUrl_base', alchemyUrls.base);
+    for (const [network, legacyUrl] of [
+      ['mainnet', 'https://cloudflare-eth.com'],
+      ['optimism', 'https://mainnet.optimism.io'],
+      ['base', 'https://mainnet.base.org'],
+    ] as const) {
+      const key = `rpcUrl_${network}`;
+      if (localStorage.getItem(key) === legacyUrl) {
+        localStorage.setItem(key, alchemyUrls[network]);
+      }
     }
   }
 
