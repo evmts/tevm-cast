@@ -55,6 +55,22 @@ To run this project locally:
 4. Open the provided localhost URL in your browser
 5. Run the tests with `bun test`
 
+## Browser and history verification
+
+With Node 26 and the project dependencies installed, run
+`pnpm exec playwright install chromium --only-shell` once, then `pnpm test:e2e`.
+Playwright builds the site and serves it on `127.0.0.1:4173`. The tests drive
+the terminal in Chromium using Tevm's local chain. They require no public RPC
+endpoint or wallet. To replay a different command sequence, set
+`CAST_FUZZ_SEED=42 pnpm test:e2e`.
+
+With Z3 on your PATH, run `sh verify/check.sh` to check two models. Storage
+keeps the last 100 supplied entries. The dropdown promotes a command to the
+front and keeps ten distinct entries. Its model starts from a valid,
+duplicate-free history and checks ordering, retention, eviction, and repeated
+commands. The browser test compares the displayed and saved histories against
+an independent last-use timestamp model after each command.
+
 ## Files
 
 - `index.html`: The main HTML file that structures the web application's layout and includes necessary scripts and styles.
