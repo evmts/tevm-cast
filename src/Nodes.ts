@@ -88,9 +88,10 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
   }
 
   private async getEntry(network: SupportedNetwork): Promise<NodeEntry> {
-    // Let an RPC URL edit settle first, so commands never run against the URL being replaced.
-    // If the edit fails, the previous node stays in use.
-    await this.pendingRpcUpdates[network]?.catch(() => {});
+    // Another edit can supersede the one we are waiting for. A failed edit keeps the previous node.
+    while (this.pendingRpcUpdates[network]) {
+      await this.pendingRpcUpdates[network].catch(() => {});
+    }
     const cached = this.nodes[network];
     if (cached) return cached;
 

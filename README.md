@@ -20,7 +20,7 @@ It's goal is:
   - `cast block`
   - `cast receipt`
   - `cast call`
-  - `cast send`
+  - `cast send` simulates a transaction on the local fork without broadcasting it
   - `cast chain-id`
   - `cast code`
   - `cast keccak`
@@ -30,9 +30,12 @@ It's goal is:
 ## How to Use
 
 1. Select a network from the dropdown menu or enter a custom RPC URL.
-2. Enter a command in the input area (e.g., `cast bn` for block number).
+2. Enter a command in the input area (e.g., `cast bn` for block number or `cast age` for the latest block's age in seconds).
 3. Click the "Run" button or press Enter to execute the command.
 4. View the output in the result area below.
+
+Commands wait for the latest RPC URL edit to finish. If the connection fails, the previous URL stays active.
+If saved command history is unreadable or contains invalid entries, the app resets it to `cast --help` on startup.
 
 ## Technical Stack
 

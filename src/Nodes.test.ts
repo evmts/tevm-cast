@@ -79,6 +79,30 @@ describe('Nodes under concurrent use', () => {
     assert.equal((await used).node, next.node);
   });
 
+  for (const outcome of ['succeed', 'fail'] as const) {
+    it(`waits for a superseding RPC edit to ${outcome} before running a queued command`, async () => {
+      const initial = nodes.custom();
+      (await connection(0)).succeed();
+      const previous = await initial;
+
+      const first = nodes.updateRpcUrl('custom', 'http://first');
+      const used = nodes.custom();
+      const latest = nodes.updateRpcUrl('custom', 'http://latest');
+      (await connection(1)).succeed();
+      await first;
+      const next = await connection(2);
+      // Let queued microtasks run before resolving the latest edit.
+      const pending = new Promise<undefined>(resolve => setImmediate(() => resolve(undefined)));
+      assert.equal(await Promise.race([used, pending]), undefined);
+      next[outcome]();
+      if (outcome === 'fail') await assert.rejects(latest, /unreachable/);
+      else await latest;
+
+      assert.equal((await used).node, outcome === 'fail' ? previous.node : next.node);
+      assert.equal(storedUrl, outcome === 'fail' ? 'http://old' : 'http://latest');
+    });
+  }
+
   it('falls back to the previous node when the new RPC URL fails', async () => {
     const initial = nodes.custom();
     (await connection(0)).succeed();

@@ -62,12 +62,19 @@ export class Storage {
 
   getStoredHistory(): string[] {
     const storedHistory = localStorage.getItem('commandHistory');
-    if (!storedHistory) {
-      const initialHistory = ['cast --help'];
-      localStorage.setItem('commandHistory', JSON.stringify(initialHistory));
-      return initialHistory;
+    if (storedHistory) {
+      try {
+        const history: unknown = JSON.parse(storedHistory);
+        if (Array.isArray(history) && history.every(entry => typeof entry === 'string')) {
+          return history;
+        }
+      } catch {
+        // Malformed history should not prevent the app from starting.
+      }
     }
-    return JSON.parse(storedHistory);
+    const initialHistory = ['cast --help'];
+    this.setStoredHistory(initialHistory);
+    return initialHistory;
   }
 
   setStoredHistory(history: string[]) {

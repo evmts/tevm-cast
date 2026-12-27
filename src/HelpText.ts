@@ -6,11 +6,11 @@ Note: some of these methods were recently added with AI and not tested yet if th
 Usage: cast <COMMAND>
 
 Commands:
-  4byte                  Get the function selector for a function signature (New feature!)
+  4byte                  Look up function signatures for a selector
   *abi-decode            Decode ABI-encoded input or output data (New feature!)
   *abi-encode            ABI-encode input data (New feature!)
   *access-list           Create an access list for a transaction [aliases: al] (New feature!)
-  age                    Get the timestamp of a block (New feature!)
+  age                    Show the age of a block in seconds
   balance                Get the balance of an account in wei [aliases: b] (New feature!)
   base-fee               Get the base fee of a block (New feature!)
   block                  Get information about a block [aliases: bl]
@@ -26,7 +26,7 @@ Commands:
   logs                   Get logs by signature or topic [aliases: l] (New feature!)
   nonce                  Get the nonce for an account [aliases: n]
   *receipt               Get information about a transaction [aliases: r] (New feature!)
-  send                   Publish a transaction to fork. All accounts are automatically impersonated (New feature!)
+  send                   Simulate a transaction on the local fork
   *sig                   Get the selector for a function [aliases: s] (New feature!)
   storage                Get the raw value of a contract's storage slot [aliases: st]
 
@@ -204,9 +204,9 @@ Options:
   -h, --help
           Print help (see a summary with '-h')`;
 
-        static readonly sendHelp = `Sign and publish a transaction (MVP version)
+        static readonly sendHelp = `Simulate a transaction on the local fork
 
-The transaction changes the state of the local fork, but no block is mined.
+The transaction changes local state. It is never broadcast and no block is mined.
 Look its receipt up again with cast receipt. Its events do not show up in cast logs.
 
 Usage: cast send [OPTIONS] <TO> [SIG] [ARGS]...
@@ -229,10 +229,10 @@ Transaction options:
   --access-list                     Create an access list for the transaction`;
   static readonly fourByteHelp = `Get the function signatures for the given selector from https://openchain.xyz
 
-  Usage: cast 4byte [SELECTOR]
+  Usage: cast 4byte <SELECTOR>
   
   Arguments:
-    [SELECTOR]  The function selector
+    <SELECTOR>  The function selector
   
   Options:
     -h, --help  Print help`;
@@ -261,7 +261,7 @@ Transaction options:
         --packed  Whether to use packed encoding
     -h, --help    Print help`;
   
-      static readonly ageHelp = `Get the timestamp of a block
+      static readonly ageHelp = `Show the age of a block in seconds
   
   Usage: cast age [OPTIONS] [BLOCK]
   
