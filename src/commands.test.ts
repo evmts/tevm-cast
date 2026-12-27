@@ -288,6 +288,19 @@ describe('cast call', () => {
     assert.equal(rendered.trace.gas, '15');
   });
 
+  for (const command of [`call --impersonate-transaction ${BOB}`, 'access-list', `al --impersonate-transaction=${BOB}`]) {
+    it(`traces ${command} without publishing changes`, async () => {
+      const result = await runJson(node, `cast ${command} ${contracts.counter.address} "increment()" --trace`);
+      assert.deepEqual(result.accessList, [{ address: contracts.counter.address, storageKeys: [ZERO_WORD] }]);
+      assert.equal(result.trace, undefined);
+      assert.equal(rendered.trace.failed, false);
+      assert.equal(rendered.trace.returnValue, word(1));
+      assert.equal(rendered.trace.structLogs.at(-1).op, 'RETURN');
+      assert.equal(await run(node, `cast storage ${contracts.counter.address} 0`), ZERO_WORD);
+      assert.equal(await run(node, `cast nonce ${BOB}`), '0');
+    });
+  }
+
   it('runs --impersonate-transaction without publishing it', async () => {
     const { receipt, accessList } = await runJson(node, `cast call ${contracts.counter.address} "increment()" --impersonate-transaction ${BOB}`);
     assert.equal(receipt.status, 1);

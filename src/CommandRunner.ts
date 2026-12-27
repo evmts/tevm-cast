@@ -314,10 +314,11 @@ export class CommandRunner {
             const erc20 = options.get('erc20');
             if (erc20 !== undefined) {
               const token = CLIParser.parseAddress(erc20);
-              const result = await CallHandler.handleCallCommand(
-                node,
-                `cast call ${token} balanceOf(address) ${balanceAddress}${block ? ` --block ${block}` : ''}`,
-              );
+              const result = await CallHandler.execute(node, {
+                to: token,
+                data: CLIParser.encodeCall('balanceOf(address)', [balanceAddress]),
+                block,
+              });
               if (!result.data || result.exceptionError || size(result.data) < 32) {
                 throw new Error(`${token} did not return a balance. Is it an ERC-20 contract on this network?`);
               }
@@ -547,21 +548,21 @@ export class CommandRunner {
           this.html.renderCommandResult(HelpText.callHelp);
           return;
 
-        case command.startsWith('cast call '):
-          this.html.renderCommandLoading()
-          const { trace, ...result } = await CallHandler.handleCallCommand(node, command)
-          this.html.renderCommandResult(stringify(result), trace)
-          return;
-
         case command === 'cast access-list':
         case command.startsWith('cast access-list ') && wantsHelp:
           this.html.renderCommandResult(HelpText.accessListHelp);
           return;
 
+        case command.startsWith('cast call '):
         case command.startsWith('cast access-list '): {
-          this.html.renderCommandLoading()
-          const { accessList, exceptionError, executionGasUsed } = await CallHandler.handleCallCommand(node, `${command} --access-list`)
-          this.html.renderCommandResult(stringify({ accessList, exceptionError, executionGasUsed }))
+          this.html.renderCommandLoading();
+          const accessListOnly = command.startsWith('cast access-list ');
+          const request = CallHandler.parse(args);
+          if (accessListOnly) request.reportAccessList = true;
+          const { trace, ...result } = await CallHandler.execute(node, request);
+          const { accessList, exceptionError, executionGasUsed } = result;
+          const output = accessListOnly ? { accessList, exceptionError, executionGasUsed } : result;
+          this.html.renderCommandResult(stringify(output), trace);
           return;
         }
 

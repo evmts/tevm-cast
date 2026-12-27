@@ -1,8 +1,21 @@
 import type { TevmNode } from "tevm";
-import { type Hex, bytesToHex, hexToBytes } from "viem";
+import { type Address, type Hex, bytesToHex, hexToBytes } from "viem";
 import { CLIParser } from "./CliParser";
 import { type Trace, formatAccessList, formatLogs, getVmAtBlock, runImpersonatedTx, withTrace } from "./execution";
 import { LazyTevm } from "./LazyTevm";
+
+type CallRequest = {
+  to: Address;
+  data: Hex;
+  block?: string;
+  from?: Address;
+  impersonated?: Address;
+  value?: bigint;
+  gasLimit?: bigint;
+  gasPrice?: bigint;
+  reportAccessList?: boolean;
+  trace?: boolean;
+};
 
 type CallResult = {
   data?: Hex;
@@ -17,8 +30,8 @@ type CallResult = {
 };
 
 export class CallHandler {
-  public static readonly handleCallCommand = async (node: TevmNode, command: string): Promise<CallResult> => {
-    const { positional, options } = CLIParser.parseArguments(CLIParser.tokenize(command).slice(2), {
+  public static parse(tokens: readonly string[]): CallRequest {
+    const { positional, options } = CLIParser.parseArguments(tokens, {
       flags: ['access-list', 'trace'],
       values: ['from', 'value', 'gas-limit', 'gas-price', 'block', 'impersonate-transaction'],
     });
@@ -32,53 +45,57 @@ export class CallHandler {
       const value = options.get(name);
       return value === undefined ? undefined : parse(value);
     };
-    const from = parseOption('from', CLIParser.parseAddress);
-    const value = parseOption('value', BigInt);
-    const gasLimit = parseOption('gas-limit', BigInt);
-    const gasPrice = parseOption('gas-price', BigInt);
-    const impersonated = parseOption('impersonate-transaction', CLIParser.parseAddress);
-
-    // A call must not change the state that later commands read
-    const vm = await getVmAtBlock(node, options.get('block')).then((vm) => vm.deepCopy());
-
-    if (impersonated !== undefined) {
-      const { receipt, accessList } = await runImpersonatedTx(vm, {
-        from: impersonated,
-        to,
-        data,
-        value,
-        gasLimit,
-        gasPrice,
-        reportAccessList: true,
-      });
-      return {
-        receipt: { ...receipt, logs: formatLogs(receipt.logs) },
-        accessList: formatAccessList(accessList ?? []),
-      };
-    }
-
-    const caller = from && await LazyTevm.createAddress(from);
-    const callOptions = {
-      data: hexToBytes(data),
-      to: await LazyTevm.createAddress(to),
-      block: await vm.blockchain.getCanonicalHeadBlock(),
-      value,
-      gasLimit,
-      gasPrice,
-      caller,
-      origin: caller,
+    return {
+      to,
+      data,
+      block: options.get('block'),
+      from: parseOption('from', CLIParser.parseAddress),
+      impersonated: parseOption('impersonate-transaction', CLIParser.parseAddress),
+      value: parseOption('value', BigInt),
+      gasLimit: parseOption('gas-limit', BigInt),
+      gasPrice: parseOption('gas-price', BigInt),
+      reportAccessList: options.has('access-list'),
+      trace: options.has('trace'),
     };
-    vm.evm.journal.startReportingAccessList();
-    const run = () => vm.evm.runCall(callOptions);
-    const { result, trace } = options.has('trace')
+  }
+
+  public static async execute(node: TevmNode, request: CallRequest): Promise<CallResult> {
+    const { block, from, impersonated, reportAccessList, trace: wantsTrace, ...params } = request;
+    // A call must not change the state that later commands read.
+    const vm = await getVmAtBlock(node, block).then((vm) => vm.deepCopy());
+
+    const run = async () => {
+      if (impersonated !== undefined) {
+        return runImpersonatedTx(vm, { ...params, from: impersonated, reportAccessList: true });
+      }
+      const caller = from && await LazyTevm.createAddress(from);
+      if (reportAccessList) vm.evm.journal.startReportingAccessList();
+      return vm.evm.runCall({
+        ...params,
+        data: hexToBytes(params.data),
+        to: await LazyTevm.createAddress(params.to),
+        block: await vm.blockchain.getCanonicalHeadBlock(),
+        caller,
+        origin: caller,
+      });
+    };
+
+    const { result, trace } = wantsTrace
       ? await withTrace(vm, run)
       : { result: await run(), trace: undefined };
 
-    const accessList = formatAccessList(
-      [...vm.evm.journal.accessList ?? []].map(([address, storageKeys]) => ({ address, storageKeys })),
-    );
+    if ('receipt' in result) {
+      return {
+        receipt: { ...result.receipt, logs: formatLogs(result.receipt.logs) },
+        accessList: formatAccessList(result.accessList ?? []),
+        trace,
+      };
+    }
 
     const { execResult } = result;
+    const accessList = reportAccessList
+      ? formatAccessList([...vm.evm.journal.accessList ?? []].map(([address, storageKeys]) => ({ address, storageKeys })))
+      : undefined;
     return {
       data: bytesToHex(execResult.returnValue),
       blobGasUsed: execResult.blobGasUsed?.toString(),
@@ -86,8 +103,8 @@ export class CallHandler {
       ...(execResult.exceptionError !== undefined ? { exceptionError: execResult.exceptionError } : {}),
       logs: formatLogs(execResult.logs),
       executionGasUsed: execResult.executionGasUsed.toString(),
-      ...(options.has('access-list') ? { accessList } : {}),
-      ...(trace ? { trace } : {}),
+      accessList,
+      trace,
     };
-  };
+  }
 }

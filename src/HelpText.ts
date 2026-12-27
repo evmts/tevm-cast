@@ -51,6 +51,12 @@ Arguments:
           The arguments to pass to the function
 
 Options:
+      --trace
+          Print a full trace alongside the access list
+
+      --impersonate-transaction <ADDRESS>
+          Simulate a transaction from the specified address without publishing it
+
   -h, --help
           Print help (see a summary with '-h')`;
 
@@ -114,6 +120,9 @@ Options:
 
       --trace
           Print a full trace of the transaction execution
+
+      --impersonate-transaction <ADDRESS>
+          Simulate a transaction from the specified address without publishing it
 
       --from <ADDRESS>
           The address to send the transaction from

@@ -275,8 +275,11 @@ describe('execution results, rollback and diagnostics', () => {
 
   it('an impersonated failure reports a failed receipt without consuming the chosen sender nonce', async () => {
     const s = await session(revertWrite);
-    const result = await s.call(`--impersonate-transaction ${BOB}`);
+    const result = await s.call(`--impersonate-transaction ${BOB} --trace`);
     assert.equal(result.receipt.status, 0);
+    assert.equal(s.trace().failed, true);
+    assert.equal(s.trace().returnValue, word(17));
+    assert.equal(s.trace().structLogs.at(-1)?.op, 'REVERT');
     assert.equal(await s.run(`nonce ${BOB}`), '0');
     assert.equal(await s.slot(0), word(0));
   });
@@ -341,8 +344,10 @@ describe('execution results, rollback and diagnostics', () => {
 
   it('access-list estimation exposes a revert without committing any journaled writes', async () => {
     const s = await session(revertWrite);
-    const result = await s.json(`access-list ${target}`);
+    const result = await s.json(`access-list ${target} --trace`);
     assert.equal(result.exceptionError.error, 'revert');
+    assert.equal(s.trace().failed, true);
+    assert.equal(s.trace().structLogs.at(-1)?.op, 'REVERT');
     assert.ok(BigInt(result.executionGasUsed) > 0n);
     assert.equal(await s.slot(0), word(0));
   });
