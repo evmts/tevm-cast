@@ -9,7 +9,7 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "vite build && node --experimental-vm-modules bench/frontend.mjs",
     "preview": "vite preview",
     "test:e2e": "pnpm run build && playwright test"
   },
