@@ -53,7 +53,7 @@ const networks = [
   "zoraTestnet"
 ];
 
-const outputDir = path.join(__dirname);
+const outputDir = import.meta.dirname;
 
 // Create the output directory if it doesn't exist
 if (!fs.existsSync(outputDir)) {
@@ -61,7 +61,8 @@ if (!fs.existsSync(outputDir)) {
 }
 
 networks.forEach(network => {
-  const content = `export { ${network} } from '@tevm/common';\n`;
+  const exportName = network === 'zksyncSepolia' ? 'zksyncSepoliaTestnet' : network;
+  const content = `export { ${exportName} } from '@tevm/common';\n`;
   const filePath = path.join(outputDir, `${network}.ts`);
   fs.writeFileSync(filePath, content);
   console.log(`Generated: ${filePath}`);

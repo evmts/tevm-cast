@@ -101,7 +101,11 @@ export class Nodes implements Record<SupportedNetwork, () => Promise<NodeEntry>>
     if (cached) return cached;
 
     // Concurrent callers share one node, because each node holds its own fork state
-    const pending = this.pendingNodes[network] ??= this.createNodeForNetwork(network);
+    const pending = this.pendingNodes[network] ??= this.createNodeForNetwork(network).then(async entry => {
+      // A transport can connect before the VM has finished initializing.
+      await entry.node.ready();
+      return entry;
+    });
     try {
       const entry = await pending;
       if (this.pendingNodes[network] === pending) this.nodes[network] = entry;

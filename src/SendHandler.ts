@@ -11,7 +11,9 @@ export class SendHandler {
     SendHandler.receipts.get(node)?.get(transactionHash.toLowerCase() as Hex);
 
   public static readonly handleSendCommand = async (node: TevmNode, command: string) => {
-    const { positional, options } = CLIParser.parseArguments(CLIParser.tokenize(command).slice(2), {
+    const { args: tokens, literal } = CLIParser.commandArguments(command);
+    const { positional, options } = CLIParser.parseArguments(tokens, {
+      literal,
       flags: ['access-list', 'trace'],
       values: ['from', 'value', 'gas-limit', 'gas-price', 'nonce'],
       short: { '-f': 'from' },
@@ -22,7 +24,7 @@ export class SendHandler {
     }
     const parseBigInt = (name: string) => {
       const value = options.get(name);
-      return value === undefined ? undefined : BigInt(value);
+      return value === undefined ? undefined : CLIParser.parseInteger(value, `--${name}`);
     };
     const params = {
       from: CLIParser.parseAddress(options.get('from') ?? '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266'),
@@ -36,7 +38,7 @@ export class SendHandler {
     };
 
     const vm = await node.getVm();
-    const run = () => runImpersonatedTx(vm, params);
+    const run = () => runImpersonatedTx(vm, params, hash => SendHandler.getReceipt(node, hash) !== undefined);
     const { result, trace } = options.has('trace')
       ? await withTrace(vm, run)
       : { result: await run(), trace: undefined };

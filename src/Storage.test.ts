@@ -60,6 +60,25 @@ describe('local storage', () => {
     }
   });
 
+  for (const blocked of ['access', 'writes']) {
+    it(`keeps history and the active RPC in memory when storage blocks ${blocked}`, async () => {
+      const fail = () => { throw new Error('storage unavailable'); };
+      if (blocked === 'access') {
+        Object.defineProperty(globalThis, 'localStorage', { configurable: true, get: fail });
+      } else {
+        localStorage.setItem('commandHistory', '["cast bn"]');
+        localStorage.setItem = fail;
+      }
+      const session = new Storage();
+      session.migrateLocalStorage();
+      assert.deepEqual(session.getStoredHistory(), [blocked === 'access' ? 'cast --help' : 'cast bn']);
+      session.setStoredHistory(['cast age']);
+      await session.setStoredUrl('custom', 'https://rpc.example');
+      assert.deepEqual(session.getStoredHistory(), ['cast age']);
+      assert.equal(await session.getStoredUrl('custom'), 'https://rpc.example');
+    });
+  }
+
   const commands = Array.from({ length: 302 }, (_, index) =>
     index % 7 === 0 ? 'cast call "repeated π"' : 'cast block ' + index,
   );

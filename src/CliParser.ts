@@ -27,6 +27,8 @@ const commandAliases = new Map([
 ]);
 
 export type OptionSpec = {
+  /** Tokens starting inside quotes are literal, even if they resemble options. */
+  literal?: (index: number) => boolean;
   /** Options that take no value, such as `--trace` */
   flags?: readonly string[];
   /** Options that take a value, such as `--from <ADDRESS>` */
@@ -36,7 +38,14 @@ export type OptionSpec = {
 };
 
 export class CLIParser {
+  /** BigInt treats an empty string as zero, which is never an explicit CLI quantity. */
+  public static parseInteger(value: string, name: string): bigint {
+    if (!value.trim()) throw new Error(`Missing value for ${name}`);
+    return BigInt(value);
+  }
+
   public static parseBlockTag(tag: string): Hex | bigint | 'latest' {
+    if (!tag.trim()) throw new Error('Missing value for block');
     if (tag.startsWith('0x')) {
       return tag as Hex;
     }
@@ -55,15 +64,18 @@ export class CLIParser {
   }
 
   /** Splits a command the way a shell would, so quoted arguments keep their spaces and lose their quotes */
-  public static tokenize(command: string): string[] {
+  public static tokenize(command: string, quoted = new Set<number>()): string[] {
     const tokens: string[] = [];
     let current: string | undefined;
     let quote: string | undefined;
-    for (const char of command) {
+    for (let i = 0; i < command.length; i++) {
+      const char = command[i];
       if (quote) {
-        if (char === quote) quote = undefined;
+        if (char === '\\' && (command[i + 1] === quote || command[i + 1] === '\\')) current += command[++i];
+        else if (char === quote) quote = undefined;
         else current += char;
       } else if (char === '"' || char === "'") {
+        if (current === undefined) quoted.add(tokens.length);
         quote = char;
         current ??= '';
       } else if (/\s/.test(char)) {
@@ -78,12 +90,24 @@ export class CLIParser {
     return tokens;
   }
 
+  public static commandArguments(command: string) {
+    const quoted = new Set<number>();
+    const args = CLIParser.tokenize(command, quoted).slice(2);
+    const literal = (index: number) => quoted.has(index + 2);
+    const wantsHelp = args.some((arg, i) => !literal(i) && (arg === '--help' || arg === '-h'));
+    return { args, literal, wantsHelp };
+  }
+
   /** Separates options, wherever they appear, from positional arguments */
-  public static parseArguments(tokens: readonly string[], { flags = [], values = [], short = {} }: OptionSpec) {
+  public static parseArguments(tokens: readonly string[], { flags = [], values = [], short = {}, literal }: OptionSpec) {
     const positional: string[] = [];
     const options = new Map<string, string>();
     for (let i = 0; i < tokens.length; i++) {
       const token = tokens[i];
+      if (literal?.(i)) {
+        positional.push(token);
+        continue;
+      }
       let name = Object.entries(short).find(([alias]) => alias === token)?.[1];
       let inlineValue: string | undefined;
       if (name === undefined && token.startsWith('--')) {
@@ -177,8 +201,7 @@ export class CLIParser {
       return value === 'true';
     }
     if (/^u?int/.test(input.type)) {
-      if (!value.trim()) throw new Error(`Missing value for ${input.type}`);
-      return BigInt(value);
+      return CLIParser.parseInteger(value, input.type);
     }
     if (input.type.startsWith('bytes') && !isHex(value)) {
       throw new Error(`Invalid ${input.type}: ${value}. Expected 0x-prefixed hex`);
@@ -198,17 +221,20 @@ export class CLIParser {
   }
 
   /** Formats a decoded value, keeping array and struct boundaries */
-  public static formatValue(output: AbiParameter, value: any): string {
+  public static formatValue(output: AbiParameter, value: any, nested = false): string {
     const array = output.type.match(/^(.*)\[\d*\]$/s);
     if (array) {
       const item = { ...output, type: array[1] } as AbiParameter;
-      return `[${value.map((entry: unknown) => CLIParser.formatValue(item, entry)).join(', ')}]`;
+      return `[${value.map((entry: unknown) => CLIParser.formatValue(item, entry, true)).join(', ')}]`;
     }
     if ('components' in output) {
       const entries = output.components.map((component, index) =>
-        CLIParser.formatValue(component, Array.isArray(value) ? value[index] : value[component.name!]),
+        CLIParser.formatValue(component, Array.isArray(value) ? value[index] : value[component.name!], true),
       );
       return `(${entries.join(', ')})`;
+    }
+    if (nested && output.type === 'string' && (!value || value.trim() !== value || /[\[\](),'"\\]/.test(value))) {
+      return '"' + value.replace(/["\\]/g, '\\$&') + '"';
     }
     return String(value);
   }
@@ -228,7 +254,8 @@ export class CLIParser {
     for (let i = 0; i < body.length; i++) {
       const char = body[i];
       if (quote) {
-        if (char === quote) quote = undefined;
+        if (char === '\\' && (body[i + 1] === quote || body[i + 1] === '\\')) i++;
+        else if (char === quote) quote = undefined;
         continue;
       }
       if (char === '"' || char === "'") {
@@ -248,7 +275,10 @@ export class CLIParser {
     return items.map((item) => {
       const token = item.trim();
       const first = token[0];
-      return (first === '"' || first === "'") && token.endsWith(first) ? token.slice(1, -1) : token;
+      if ((first !== '"' && first !== "'") || !token.endsWith(first)) return token;
+      return token.slice(1, -1).replace(/\\(["'\\])/g, (escaped, char) =>
+        char === first || char === '\\' ? char : escaped,
+      );
     });
   }
 }

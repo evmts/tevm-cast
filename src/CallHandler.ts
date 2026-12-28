@@ -30,8 +30,9 @@ type CallResult = {
 };
 
 export class CallHandler {
-  public static parse(tokens: readonly string[]): CallRequest {
+  public static parse(tokens: readonly string[], literal?: (index: number) => boolean): CallRequest {
     const { positional, options } = CLIParser.parseArguments(tokens, {
+      literal,
       flags: ['access-list', 'trace'],
       values: ['from', 'value', 'gas-limit', 'gas-price', 'block', 'impersonate-transaction'],
     });
@@ -45,15 +46,21 @@ export class CallHandler {
       const value = options.get(name);
       return value === undefined ? undefined : parse(value);
     };
+    const from = parseOption('from', CLIParser.parseAddress);
+    const impersonated = parseOption('impersonate-transaction', CLIParser.parseAddress);
+    if (from && impersonated && from !== impersonated) {
+      throw new Error('Conflicting senders for --from and --impersonate-transaction');
+    }
+    const quantity = (name: string) => parseOption(name, value => CLIParser.parseInteger(value, `--${name}`));
     return {
       to,
       data,
       block: options.get('block'),
-      from: parseOption('from', CLIParser.parseAddress),
-      impersonated: parseOption('impersonate-transaction', CLIParser.parseAddress),
-      value: parseOption('value', BigInt),
-      gasLimit: parseOption('gas-limit', BigInt),
-      gasPrice: parseOption('gas-price', BigInt),
+      from,
+      impersonated,
+      value: quantity('value'),
+      gasLimit: quantity('gas-limit'),
+      gasPrice: quantity('gas-price'),
       reportAccessList: options.has('access-list'),
       trace: options.has('trace'),
     };

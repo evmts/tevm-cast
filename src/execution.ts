@@ -23,6 +23,7 @@ export type Trace = {
   gas: string;
   returnValue: Hex;
   failed: boolean;
+  truncated?: boolean;
   structLogs: StructLog[];
 };
 
@@ -114,7 +115,7 @@ export type TransactionParams = {
 };
 
 /** Runs a transaction from any account, without needing its key or balance */
-export const runImpersonatedTx = async (vm: Vm, params: TransactionParams) => {
+export const runImpersonatedTx = async (vm: Vm, params: TransactionParams, hasReceipt?: (hash: Hex) => boolean) => {
   const [{ createImpersonatedTx }, { runTx }] = await Promise.all([import('tevm/tx'), import('tevm/vm')]);
   const block = await vm.blockchain.getCanonicalHeadBlock();
   const sender = await LazyTevm.createAddress(params.from);
@@ -136,6 +137,10 @@ export const runImpersonatedTx = async (vm: Vm, params: TransactionParams) => {
     // Without the node's common, transactions only validate on mainnet
     { common: vm.common.ethjsCommon },
   );
+  // The same explicit nonce and payload identify the same local transaction.
+  // Reject a replay before changing VM state or replacing the first receipt.
+  const transactionHash = keccak256(concat([tx.serialize(), sender.bytes]));
+  if (hasReceipt?.(transactionHash)) throw new Error(`Transaction already sent: ${transactionHash}`);
   const result = await runTx(vm)({
     tx,
     block,
@@ -146,8 +151,7 @@ export const runImpersonatedTx = async (vm: Vm, params: TransactionParams) => {
     skipBlockGasLimitValidation: true,
     skipHardForkValidation: true,
   });
-  // There is no signature to identify the sender, so hash it along with the transaction like anvil does
-  return { ...result, transactionHash: keccak256(concat([tx.serialize(), sender.bytes])) };
+  return { ...result, transactionHash };
 };
 
 /** Runs the callback and records every opcode it executes */
@@ -157,8 +161,19 @@ export const withTrace = async <T extends Pick<EvmResult, 'execResult'>>(
 ): Promise<{ result: T; trace: Trace }> => {
   const structLogs: StructLog[] = [];
   const events = vm.evm.events!;
+  // Bound both the number of rendered rows and the raw bytes copied into hex snapshots.
+  const maxSteps = 10_000;
+  let remainingBytes = 4 * 1024 * 1024;
+  let truncated = false;
 
   const onStep: Parameters<typeof events.on<'step'>>[1] = (step, next) => {
+    const bytes = step.memory.byteLength + 32 * step.stack.length;
+    if (truncated || structLogs.length >= maxSteps || bytes > remainingBytes) {
+      truncated = true;
+      next?.();
+      return;
+    }
+    remainingBytes -= bytes;
     structLogs.push({
       address: step.address.toString(),
       pc: step.pc,
@@ -175,7 +190,7 @@ export const withTrace = async <T extends Pick<EvmResult, 'execResult'>>(
   const onAfterMessage: Parameters<typeof events.on<'afterMessage'>>[1] = (data, next) => {
     // Mark the last opcode as the one that failed
     const lastLog = structLogs.at(-1);
-    if (data.execResult.exceptionError !== undefined && lastLog) lastLog.error = data.execResult.exceptionError;
+    if (!truncated && data.execResult.exceptionError !== undefined && lastLog) lastLog.error = data.execResult.exceptionError;
     next?.();
   };
 
@@ -190,6 +205,7 @@ export const withTrace = async <T extends Pick<EvmResult, 'execResult'>>(
         gas: executionGasUsed.toString(),
         returnValue: bytesToHex(returnValue),
         failed: exceptionError !== undefined,
+        ...(truncated ? { truncated: true } : {}),
         structLogs,
       },
     };

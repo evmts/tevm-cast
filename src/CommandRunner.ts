@@ -1,5 +1,6 @@
 import type { TevmNode } from "tevm";
 import { type Hex, bytesToHex, decodeAbiParameters, encodeAbiParameters, encodeEventTopics, encodePacked, getCreate2Address, hexToBigInt, hexToBytes, isHex, keccak256, numberToHex, pad, size, slice, toFunctionSelector } from "viem";
+import { runConversion } from "./Conversions";
 import { HelpText } from "./HelpText.js";
 import type { Html } from "./Html";
 import { CallHandler } from "./CallHandler";
@@ -12,17 +13,35 @@ import { LazyTevm } from "./LazyTevm.js";
 import { errorMessage, getBlock, getVmAtBlock, stringify } from "./execution.js";
 
 export class CommandRunner {
-  constructor(private readonly html: Html) { }
+  constructor(private readonly html: Pick<Html, 'renderCommandLoading' | 'renderCommandResult'>) { }
+
+  /** Keep local commands offline and drop late output after a network switch or a newer request. */
+  public readonly runCommand = (
+    source: TevmNode | (() => Promise<TevmNode>),
+    command: string,
+    current?: () => boolean,
+  ): Promise<void> => {
+    const runner = current ? new CommandRunner({
+      renderCommandLoading: () => { if (current()) this.html.renderCommandLoading() },
+      renderCommandResult: (...args) => { if (current()) this.html.renderCommandResult(...args) },
+    }) : this;
+    return runner.execute(typeof source === 'function' ? source : async () => source, command);
+  };
 
   /**
    * Giant switch statement that runs every command
    * This works for now but might be a good idea to use a cli library as this scales
    */
-  public readonly runCommand = async (node: TevmNode, command: string): Promise<void> => {
+  private readonly execute = async (connect: () => Promise<TevmNode>, command: string): Promise<void> => {
+    const getVm = async () => (await connect()).getVm();
     try {
       command = CLIParser.normalizeCommand(command);
-      const args = CLIParser.tokenize(command).slice(2);
-      const wantsHelp = args.includes('--help') || args.includes('-h');
+      const { args, literal, wantsHelp } = CLIParser.commandArguments(command);
+      const conversion = runConversion(command, args, wantsHelp);
+      if (conversion !== undefined) {
+        this.html.renderCommandResult(conversion);
+        return;
+      }
       switch (true) {
         case '' === command:
         case 'cast' === command:
@@ -60,10 +79,11 @@ export class CommandRunner {
 
         case command.startsWith('cast abi-decode '): {
           this.html.renderCommandLoading()
-          const { positional: [sig, data], options } = CLIParser.parseArguments(args, {
+          const { positional, options } = CLIParser.parseArguments(args, {
             flags: ['input'],
             short: { '-i': 'input' },
           })
+          const [sig, data] = CLIParser.parsePositional(positional, 2)
           if (sig === undefined || data === undefined) {
             this.html.renderCommandResult(HelpText.abiDecodeHelp)
             return
@@ -95,7 +115,7 @@ export class CommandRunner {
 
         case command.startsWith('cast abi-encode '): {
           this.html.renderCommandLoading()
-          const { positional: [sig, ...values], options } = CLIParser.parseArguments(args, { flags: ['packed'] })
+          const { positional: [sig, ...values], options } = CLIParser.parseArguments(args, { flags: ['packed'], literal })
           if (sig === undefined) {
             this.html.renderCommandResult(HelpText.abiEncodeHelp)
             return
@@ -121,7 +141,7 @@ export class CommandRunner {
           this.html.renderCommandLoading();
           const [blockTag] = CLIParser.parsePositional(args, 1);
           try {
-            const block = await node.getVm().then(vm => getBlock(vm, blockTag));
+            const block = await getVm().then(vm => getBlock(vm, blockTag));
             if (!block) {
               throw new Error('Block not found');
             }
@@ -151,7 +171,7 @@ export class CommandRunner {
           this.html.renderCommandLoading();
           const [blockTag] = CLIParser.parsePositional(args, 1);
           try {
-            const block = await node.getVm().then(vm => getBlock(vm, blockTag));
+            const block = await getVm().then(vm => getBlock(vm, blockTag));
             if (!block) {
               throw new Error('Block not found');
             }
@@ -199,8 +219,9 @@ export class CommandRunner {
             return;
           }
           const deployer = CLIParser.parseAddress(positional[0]);
+          CLIParser.parsePositional(positional, options.has('nonce') ? 1 : 2);
           const nonceArg = options.get('nonce') ?? positional[1];
-          const nonce = nonceArg !== undefined ? BigInt(nonceArg) : undefined;
+          const nonce = nonceArg !== undefined ? CLIParser.parseInteger(nonceArg, 'nonce') : undefined;
 
           try {
             let computedAddress: EthjsAddress;
@@ -212,7 +233,7 @@ export class CommandRunner {
               );
             } else {
               // Compute address without nonce (use current nonce)
-              const currentNonce = await node.getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(deployer))).then(account => account?.nonce ?? 0n);
+              const currentNonce = await getVm().then(async vm => vm.stateManager.getAccount(await LazyTevm.createAddress(deployer))).then(account => account?.nonce ?? 0n);
               computedAddress = await LazyTevm.createContractAddress(
                 await LazyTevm.createAddress(deployer),
                 currentNonce
@@ -238,6 +259,7 @@ export class CommandRunner {
             values: ['deployer', 'salt', 'init-code', 'init-code-hash'],
             short: { '-d': 'deployer', '-s': 'salt', '-i': 'init-code' },
           });
+          CLIParser.parsePositional(positional, 3);
           const deployer = options.get('deployer') ?? positional[0] ?? '0x4e59b44847b379578588920ca78fbf26c0b4956c';
           const salt = (options.get('salt') ?? positional[1]) as Hex | undefined;
           const initCode = (options.get('init-code') ?? positional[2]) as Hex | undefined;
@@ -277,7 +299,7 @@ export class CommandRunner {
             params: [],
           } as const;
 
-          const response = await gasPriceProcedure(node)(request);
+          const response = await gasPriceProcedure(await connect())(request);
 
           if ('error' in response && response.error !== undefined) {
             this.html.renderCommandResult(`Error: ${response.error.message}`);
@@ -314,7 +336,7 @@ export class CommandRunner {
             const erc20 = options.get('erc20');
             if (erc20 !== undefined) {
               const token = CLIParser.parseAddress(erc20);
-              const result = await CallHandler.execute(node, {
+              const result = await CallHandler.execute(await connect(), {
                 to: token,
                 data: CLIParser.encodeCall('balanceOf(address)', [balanceAddress]),
                 block,
@@ -325,7 +347,7 @@ export class CommandRunner {
               this.html.renderCommandResult(hexToBigInt(slice(result.data, 0, 32)).toString());
               return;
             }
-            const vm = await getVmAtBlock(node, block);
+            const vm = await getVmAtBlock(await connect(), block);
             const account = await vm.stateManager.getAccount(await LazyTevm.createAddress(balanceAddress));
             this.html.renderCommandResult((account?.balance ?? 0n).toString());
           } catch (error) {
@@ -335,18 +357,20 @@ export class CommandRunner {
           return;
         }
 
-        case command === 'cast logs':
         case command.startsWith('cast logs ') && wantsHelp:
           this.html.renderCommandResult(HelpText.logsHelp);
           return;
 
+        case command === 'cast logs':
         case command.startsWith('cast logs '): {
           this.html.renderCommandLoading();
           const { positional: [signatureOrTopic, ...rest], options } = CLIParser.parseArguments(args, {
+            literal,
             values: ['from-block', 'to-block', 'address'],
           });
 
           try {
+            const node = await connect();
             const vm = await node.getVm();
             const block = async (name: string) => {
               const tag = options.get(name);
@@ -420,7 +444,7 @@ export class CommandRunner {
           }
           try {
             const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
-            const account = await getVmAtBlock(node, block).then(vm => vm.stateManager.getAccount(address));
+            const account = await getVmAtBlock(await connect(), block).then(vm => vm.stateManager.getAccount(address));
             this.html.renderCommandResult((account?.nonce ?? 0n).toString());
           } catch (error) {
             console.error(error);
@@ -429,88 +453,6 @@ export class CommandRunner {
           return;
         }
 
-        case command === 'cast to-ascii' || command.startsWith('cast to-ascii --help') || command.startsWith('cast to-ascii -h'):
-        case command === 'cast tas' || command.startsWith('cast tas --help') || command.startsWith('cast tas -h'):
-        case command === 'cast 2as' || command.startsWith('cast 2as --help') || command.startsWith('cast 2as -h'):
-          this.html.renderCommandResult(HelpText.toAsciiHelp);
-          return;
-
-        case command === 'cast to-base' || command.startsWith('cast to-base --help') || command.startsWith('cast to-base -h'):
-        case command === 'cast tr' || command.startsWith('cast tr --help') || command.startsWith('cast tr -h'):
-        case command === 'cast 2r' || command.startsWith('cast 2r --help') || command.startsWith('cast 2r -h'):
-          this.html.renderCommandResult(HelpText.toBaseHelp);
-          return;
-
-        case command === 'cast to-bytes32' || command.startsWith('cast to-bytes32 --help') || command.startsWith('cast to-bytes32 -h'):
-        case command === 'cast tb' || command.startsWith('cast tb --help') || command.startsWith('cast tb -h'):
-        case command === 'cast 2b' || command.startsWith('cast 2b --help') || command.startsWith('cast 2b -h'):
-          this.html.renderCommandResult(HelpText.toBytes32Help);
-          return;
-
-        case command === 'cast to-check-sum-address' || command.startsWith('cast to-check-sum-address --help') || command.startsWith('cast to-check-sum-address -h'):
-        case command === 'cast ta' || command.startsWith('cast ta --help') || command.startsWith('cast ta -h'):
-        case command === 'cast 2a' || command.startsWith('cast 2a --help') || command.startsWith('cast 2a -h'):
-          this.html.renderCommandResult(HelpText.toCheckSumAddressHelp);
-          return;
-
-        case command === 'cast to-dec' || command.startsWith('cast to-dec --help') || command.startsWith('cast to-dec -h'):
-        case command === 'cast td' || command.startsWith('cast td --help') || command.startsWith('cast td -h'):
-        case command === 'cast 2d' || command.startsWith('cast 2d --help') || command.startsWith('cast 2d -h'):
-          this.html.renderCommandResult(HelpText.toDecHelp);
-          return;
-
-        case command === 'cast to-fixed-point' || command.startsWith('cast to-fixed-point --help') || command.startsWith('cast to-fixed-point -h'):
-        case command === 'cast tf' || command.startsWith('cast tf --help') || command.startsWith('cast tf -h'):
-        case command === 'cast 2f' || command.startsWith('cast 2f --help') || command.startsWith('cast 2f -h'):
-          this.html.renderCommandResult(HelpText.toFixedPointHelp);
-          return;
-
-        case command === 'cast to-hex' || command.startsWith('cast to-hex --help') || command.startsWith('cast to-hex -h'):
-        case command === 'cast th' || command.startsWith('cast th --help') || command.startsWith('cast th -h'):
-        case command === 'cast 2h' || command.startsWith('cast 2h --help') || command.startsWith('cast 2h -h'):
-          this.html.renderCommandResult(HelpText.toHexHelp);
-          return;
-
-        case command === 'cast to-hexdata' || command.startsWith('cast to-hexdata --help') || command.startsWith('cast to-hexdata -h'):
-        case command === 'cast thd' || command.startsWith('cast thd --help') || command.startsWith('cast thd -h'):
-        case command === 'cast 2hd' || command.startsWith('cast 2hd --help') || command.startsWith('cast 2hd -h'):
-          this.html.renderCommandResult(HelpText.toHexdataHelp);
-          return;
-
-        case command === 'cast to-int256' || command.startsWith('cast to-int256 --help') || command.startsWith('cast to-int256 -h'):
-        case command === 'cast ti' || command.startsWith('cast ti --help') || command.startsWith('cast ti -h'):
-        case command === 'cast 2i' || command.startsWith('cast 2i --help') || command.startsWith('cast 2i -h'):
-          this.html.renderCommandResult(HelpText.toInt256Help);
-          return;
-
-        case command === 'cast to-rlp' || command.startsWith('cast to-rlp --help') || command.startsWith('cast to-rlp -h'):
-          this.html.renderCommandResult(HelpText.toRlpHelp);
-          return;
-
-        case command === 'cast to-uint256' || command.startsWith('cast to-uint256 --help') || command.startsWith('cast to-uint256 -h'):
-        case command === 'cast tu' || command.startsWith('cast tu --help') || command.startsWith('cast tu -h'):
-        case command === 'cast 2u' || command.startsWith('cast 2u --help') || command.startsWith('cast 2u -h'):
-          this.html.renderCommandResult(HelpText.toUint256Help);
-          return;
-
-        case command === 'cast to-unit' || command.startsWith('cast to-unit --help') || command.startsWith('cast to-unit -h'):
-        case command === 'cast tun' || command.startsWith('cast tun --help') || command.startsWith('cast tun -h'):
-        case command === 'cast 2un' || command.startsWith('cast 2un --help') || command.startsWith('cast 2un -h'):
-          this.html.renderCommandResult(HelpText.toUnitHelp);
-          return;
-
-        case command === 'cast to-utf8' || command.startsWith('cast to-utf8 --help') || command.startsWith('cast to-utf8 -h'):
-        case command === 'cast tu8' || command.startsWith('cast tu8 --help') || command.startsWith('cast tu8 -h'):
-        case command === 'cast 2u8' || command.startsWith('cast 2u8 --help') || command.startsWith('cast 2u8 -h'):
-          this.html.renderCommandResult(HelpText.toUtf8Help);
-          return;
-
-        case command === 'cast to-wei' || command.startsWith('cast to-wei --help') || command.startsWith('cast to-wei -h'):
-        case command === 'cast tw' || command.startsWith('cast tw --help') || command.startsWith('cast tw -h'):
-        case command === 'cast 2w' || command.startsWith('cast 2w --help') || command.startsWith('cast 2w -h'):
-          this.html.renderCommandResult(HelpText.toWeiHelp);
-          return;
-
         case command.startsWith('cast block-number ') && wantsHelp:
         case command.startsWith('cast bn ') && wantsHelp:
           this.html.renderCommandResult(HelpText.blockNumberHelp);
@@ -518,7 +460,7 @@ export class CommandRunner {
 
         case /^cast\s+(?:block-number|bn)\s*$/.test(command):
           this.html.renderCommandLoading();
-          const blockNumber = await node.getVm().then(vm => vm.blockchain.getCanonicalHeadBlock()).then(block => block.header.number);
+          const blockNumber = await getVm().then(vm => vm.blockchain.getCanonicalHeadBlock()).then(block => block.header.number);
           this.html.renderCommandResult(blockNumber.toString());
           return;
 
@@ -530,7 +472,7 @@ export class CommandRunner {
         case command === 'cast block': {
           this.html.renderCommandLoading();
           const blockTag = 'latest'
-          const blockData = await node.getVm().then(vm => vm.blockchain.getBlockByTag(blockTag)).then(block => block.toJSON());
+          const blockData = await getVm().then(vm => vm.blockchain.getBlockByTag(blockTag)).then(block => block.toJSON());
           this.html.renderCommandResult(JSON.stringify(blockData, null, 2));
           return;
         }
@@ -538,7 +480,7 @@ export class CommandRunner {
         case command.startsWith('cast bl '): {
           this.html.renderCommandLoading();
           const [blockTag] = CLIParser.parsePositional(args, 1);
-          const blockData = await node.getVm().then(vm => getBlock(vm, blockTag)).then(block => block.toJSON());
+          const blockData = await getVm().then(vm => getBlock(vm, blockTag)).then(block => block.toJSON());
           this.html.renderCommandResult(JSON.stringify(blockData, null, 2));
           return;
         }
@@ -557,9 +499,9 @@ export class CommandRunner {
         case command.startsWith('cast access-list '): {
           this.html.renderCommandLoading();
           const accessListOnly = command.startsWith('cast access-list ');
-          const request = CallHandler.parse(args);
+          const request = CallHandler.parse(args, literal);
           if (accessListOnly) request.reportAccessList = true;
-          const { trace, ...result } = await CallHandler.execute(node, request);
+          const { trace, ...result } = await CallHandler.execute(await connect(), request);
           const { accessList, exceptionError, executionGasUsed } = result;
           const output = accessListOnly ? { accessList, exceptionError, executionGasUsed } : result;
           this.html.renderCommandResult(stringify(output), trace);
@@ -573,7 +515,7 @@ export class CommandRunner {
 
         case command.startsWith('cast send '): {
           this.html.renderCommandLoading()
-          const { trace, ...result } = await SendHandler.handleSendCommand(node, command)
+          const { trace, ...result } = await SendHandler.handleSendCommand(await connect(), command)
           this.html.renderCommandResult(stringify(result), trace)
           return;
         }
@@ -586,7 +528,7 @@ export class CommandRunner {
 
         case /^cast\s+(?:chain-id|ci|cid)\s*$/.test(command):
           this.html.renderCommandLoading();
-          const chainId = await node.getVm().then(vm => vm.common.id);
+          const chainId = await getVm().then(vm => vm.common.id);
           this.html.renderCommandResult(chainId.toString());
           return;
 
@@ -605,7 +547,7 @@ export class CommandRunner {
             throw new Error('Usage: cast code [--block <BLOCK>] <ADDRESS>');
           }
           const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
-          const code = await getVmAtBlock(node, block).then(vm => vm.stateManager.getCode(address));
+          const code = await getVmAtBlock(await connect(), block).then(vm => vm.stateManager.getCode(address));
           this.html.renderCommandResult(bytesToHex(code));
           return;
         }
@@ -635,8 +577,8 @@ export class CommandRunner {
             throw new Error('Usage: cast storage [--block <BLOCK>] <ADDRESS> <SLOT>');
           }
           const address = await LazyTevm.createAddress(CLIParser.parseAddress(who));
-          const slot = hexToBytes(numberToHex(BigInt(index), { size: 32 }));
-          const value = await getVmAtBlock(node, block).then(vm => vm.stateManager.getStorage(address, slot));
+          const slot = hexToBytes(numberToHex(CLIParser.parseInteger(index, 'slot'), { size: 32 }));
+          const value = await getVmAtBlock(await connect(), block).then(vm => vm.stateManager.getStorage(address, slot));
           // Leading zeros are trimmed in the state manager
           this.html.renderCommandResult(pad(bytesToHex(value), { size: 32 }));
           return;
@@ -654,6 +596,7 @@ export class CommandRunner {
             throw new Error('Usage: cast receipt <TX_HASH>');
           }
           // Transactions that were not sent from here are only known to the RPC
+          const node = await connect();
           const receipt = SendHandler.getReceipt(node, txHash) ?? await node.forkTransport?.request({
             method: 'eth_getTransactionReceipt',
             params: [txHash],

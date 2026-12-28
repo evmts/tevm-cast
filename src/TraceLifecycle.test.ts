@@ -160,6 +160,31 @@ it('attaches a nested failure only to the last executed opcode', async () => {
   assert.equal(trace.structLogs[1].error, error);
   assert.equal(trace.failed, false);
 });
+
+it('limits trace rows without interrupting the VM or marking an earlier step as failed', async () => {
+  let continued = 0;
+  const event = step();
+  const { trace } = await fixture().run(e => {
+    for (let i = 0; i < 10_002; i++) e.emit('step', event, () => continued++);
+    e.emit('afterMessage', result(new Error('later failure')), () => continued++);
+  });
+  assert.equal(continued, 10_003);
+  assert.equal(trace.truncated, true);
+  assert.equal(trace.structLogs.length, 10_000);
+  assert.equal(trace.structLogs.at(-1)?.error, undefined);
+  assert.equal(trace.gas, '7');
+  assert.equal(trace.returnValue, '0x0002');
+});
+
+it('limits total stack and memory bytes before copying a large snapshot', async () => {
+  const { trace } = await fixture().run(e => {
+    e.emit('step', step());
+    e.emit('step', { ...step(), memory: new Uint8Array(4 * 1024 * 1024 - 64) });
+    e.emit('step', step());
+  });
+  assert.equal(trace.truncated, true);
+  assert.equal(trace.structLogs.length, 1);
+});
 it('reports top-level failure even when no opcode was observed', async () => {
   const failure = result(new Error('insufficient gas'));
   const { trace } = await fixture().run((e) => e.emit('afterMessage', failure), failure);

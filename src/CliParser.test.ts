@@ -3,6 +3,14 @@ import { describe, it } from 'node:test';
 import { CLIParser } from './CliParser';
 
 describe('ABI groups', () => {
+  it('round-trips empty and delimited strings in decoded tuple arrays', () => {
+    const input = CLIParser.parseFunction('f((string[],string)[])').inputs[0];
+    const values = [[['', 'a,b', ' spaced ', 'x"y', "a'b", 'a\\b'], '[(ok)]']];
+    const formatted = CLIParser.formatValue(input, values);
+    assert.deepEqual(CLIParser.parseValue(input, formatted), values);
+    assert.equal(CLIParser.formatValue({ type: 'string' }, 'a,b'), 'a,b');
+  });
+
   const cases: [string, string, string, unknown][] = [
     ['nested strings stay separate', 'string[][]', '[["a","b"]]', [['a', 'b']]],
     ['tuple array preserves numeric fields', '(string,uint256)[]', '[("a",1)]', [['a', 1n]]],

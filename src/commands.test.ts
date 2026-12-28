@@ -152,6 +152,25 @@ describe('signature and ABI commands', () => {
     assert.match(await run(node, 'cast keccak -h'), /^Hash data using keccak-256/);
   });
 
+  it('keeps quoted option names, escaped quotes and backslashes as ABI data', async () => {
+    for (const value of ['--help', '-h', '--trace', '--packed', 'a "quote" and a \\ slash']) {
+      const args = `f(string) ${JSON.stringify(value)}`;
+      const expected = encodeAbiParameters([{ type: 'string' }], [value]);
+      assert.equal(await run(node, `cast abi-encode ${args}`), expected);
+      const calldata = await run(node, `cast calldata ${args}`);
+      assert.equal(calldata.slice(10), expected.slice(2));
+      assert.equal((await runJson(node, `cast call ${contracts.echo.address} ${args}`)).data, calldata);
+      assert.equal((await runJson(node, `cast send ${contracts.echo.address} ${args}`)).returnValue, calldata);
+    }
+    assert.match(await run(node, 'cast abi-encode --help'), /Usage: cast abi-encode/);
+  });
+
+  it('rejects surplus ABI and address derivation arguments', async () => {
+    for (const args of [`abi-decode f()(uint) ${ZERO_WORD} extra`, `create2 ${BOB} ${ZERO_WORD} 0x00 extra`]) {
+      assert.match(await run(node, `cast ${args}`), /^Error: Unexpected argument: extra/);
+    }
+  });
+
   it('accepts the documented address derivation options', async () => {
     const created = '0x5FC8d32690cc91D4c39d9d3abcBD16989F875707';
     for (const command of [
@@ -175,6 +194,57 @@ describe('signature and ABI commands', () => {
 });
 
 describe('account and block commands', () => {
+  it('rejects empty numeric options without changing state, while preserving explicit zero', async () => {
+    for (const command of [
+      `storage ${BOB} ""`, `storage ${BOB} "  "`, `compute-address ${BOB} --nonce=`,
+      `call ${BOB} --value=""`, `call ${BOB} --gas-price=" "`, `send ${BOB} --nonce=`,
+      `send ${BOB} --gas-limit ""`, `send ${BOB} --value "  "`,
+    ]) {
+      assert.match(await run(node, `cast ${command}`), /^Error: Missing value for /, command);
+    }
+    assert.equal(await run(node, `cast nonce ${ALICE}`), '0');
+    assert.equal(await run(node, `cast storage ${BOB} 0x0`), ZERO_WORD);
+    assert.equal(await run(node, `cast storage ${BOB} 0`), ZERO_WORD);
+  });
+
+  it('rejects a trailing or duplicate nonce for compute-address', async () => {
+    for (const args of ['0 1', '--nonce 0 1']) {
+      assert.match(await run(node, `cast compute-address ${BOB} ${args}`), /^Error: Unexpected argument: 1/);
+    }
+  });
+
+  it('runs unfiltered log queries through the documented default range', async () => {
+    for (const name of ['logs', 'l']) {
+      assert.deepEqual(await runJson(node, `cast ${name}`), []);
+      assert.match(await run(node, `cast ${name} --help`), /Usage: cast logs/);
+    }
+  });
+
+  it('rejects conflicting call senders on both execution paths', async () => {
+    for (const name of ['call', 'access-list']) {
+      const command = `cast ${name} ${BOB} --from ${BOB} --impersonate-transaction ${ALICE}`;
+      for (const flags of ['', ' --trace']) {
+        assert.match(await run(node, command + flags), /^Error: Conflicting senders/);
+      }
+    }
+  });
+
+  it('documents the priority fee cap applied to simulated transactions', async () => {
+    for (const name of ['call', 'send']) {
+      assert.match(await run(node, `cast ${name} --help`), /priority fee.*2 gwei/);
+    }
+  });
+
+  it('rejects a repeated explicit transaction before changing the VM or overwriting its receipt', async () => {
+    const command = `cast send ${contracts.counter.address} --nonce 0`;
+    const { transactionHash } = await runJson(node, command);
+    const receipt = await runJson(node, `cast receipt ${transactionHash}`);
+    assert.match(await run(node, command), /^Error: Transaction already sent:/);
+    assert.equal(await run(node, `cast storage ${contracts.counter.address} 0`), word(1));
+    assert.equal(await run(node, `cast nonce ${ALICE}`), '1');
+    assert.deepEqual(await runJson(node, `cast receipt ${transactionHash}`), receipt);
+  });
+
   it('reads contract code and storage as hex', async () => {
     assert.equal(await run(node, `cast code ${contracts.counter.address}`), contracts.counter.code);
     assert.equal(await run(node, `cast code ${BOB}`), '0x');
@@ -205,6 +275,67 @@ describe('account and block commands', () => {
   it('shows help for commands that are missing their arguments', async () => {
     for (const name of ['balance', 'nonce', 'code', 'keccak', 'storage', 'receipt', 'sig', 'access-list']) {
       assert.match(await run(node, `cast ${name}`), /Usage: cast /, name);
+    }
+  });
+
+  it('resolves the help and execution path of every advertised command and alias', async () => {
+    const { transactionHash } = await runJson(node, `cast send ${BOB}`);
+    const ordinary: Record<string, string> = {
+      '4byte': '0x12345678', 'abi-decode': `f()(uint256) ${ZERO_WORD}`, 'abi-encode': 'f(uint256) 1',
+      'access-list': BOB, age: '', balance: BOB, 'base-fee': '', block: '', 'block-number': '',
+      call: BOB, calldata: 'f()', 'chain-id': '', code: BOB, 'compute-address': BOB,
+      create2: `${BOB} ${ZERO_WORD} 0x00`, 'gas-price': '', keccak: 'value', logs: '', nonce: BOB,
+      receipt: transactionHash, send: BOB, sig: 'f()', storage: `${BOB} 0`,
+    };
+    const conversions: Record<string, [string, string]> = {
+      'to-ascii': ['0x4142', 'AB'],
+      'to-base': ['ff 16 10', '255'],
+      'to-bytes32': ['0x12', '0x12' + '00'.repeat(31)],
+      'to-check-sum-address': [BOB.toLowerCase(), BOB],
+      'to-dec': ['0x10', '16'],
+      'to-fixed-point': ['-125 2', '-1.25'],
+      'to-hex': ['255', '0xff'],
+      'to-hexdata': ['ABcd', '0xabcd'],
+      'to-int256': ['-1', '0x' + 'ff'.repeat(32)],
+      'to-rlp': ['0x61 0x62', '0xc26162'],
+      'to-uint256': ['17', word(17)],
+      'to-unit': ['1.25 gwei', '1250000000'],
+      'to-utf8': ['0xe99baa', '雪'],
+      'to-wei': ['0.000000000000000001', '1'],
+    };
+    const fetch = globalThis.fetch;
+    try {
+      globalThis.fetch = async () => Response.json({ ok: true, result: { function: { '0x12345678': [] } } });
+      const help = await run(node, 'cast --help');
+      const seen = new Set<string>();
+      for (const [, name, details] of help.matchAll(/^  \*?([a-z0-9][a-z0-9-]*) +(.+)$/gm)) {
+        seen.add(name);
+        const aliases = details.match(/\[aliases: ([^\]]+)\]/)?.[1].split(', ') ?? [];
+        const args = ordinary[name] ?? conversions[name]?.[0];
+        assert.notEqual(args, undefined, name);
+        for (const spelling of [name, ...aliases]) {
+          const usage = await run(node, `cast ${spelling} --help`);
+          assert.ok(usage.includes(`Usage: cast ${name}`), spelling);
+          const result = await run(node, `cast ${spelling} ${args}`);
+          assert.doesNotMatch(result, /^Error|Usage: cast/, spelling);
+          if (conversions[name]) assert.equal(result, conversions[name][1], spelling);
+        }
+      }
+      assert.deepEqual(seen, new Set([...Object.keys(ordinary), ...Object.keys(conversions)]));
+    } finally {
+      globalThis.fetch = fetch;
+    }
+  });
+
+  it('converts exact large numbers and rejects malformed conversion arguments', async () => {
+    const huge = (1n << 255n) + 7n;
+    assert.equal(await run(node, `cast to-base 0x${huge.toString(16)} hex dec`), huge.toString());
+    assert.equal(await run(node, 'cast to-rlp 0x80'), '0x8180');
+    assert.equal(await run(node, 'cast to-rlp [0x61,0x62]'), '0xc26162');
+    assert.equal(await run(node, 'cast to-rlp []'), '0xc0');
+    for (const command of ['to-base 8 8 10', 'to-wei 0.0000000000000000001', 'to-unit 1 btc',
+      'to-ascii 0xff', 'to-utf8 0xff', 'to-uint256 -1', 'to-bytes32 0x1', 'to-hex 1 2', 'to-base 10 1 2']) {
+      assert.match(await run(node, `cast ${command}`), /^Error:/, command);
     }
   });
 
@@ -623,6 +754,17 @@ describe('forked networks', () => {
 });
 
 describe('trace text view', () => {
+  it('bounds padding across return instructions and labels partial output explicitly', () => {
+    const row = { op: 'RETURN', depth: 0, stack: ['0x10001', '0x0'], memory: '0xab' };
+    const text = (Html.prototype as any).createTraceTextView({
+      gas: '0',
+      structLogs: [{ ...row, stack: ['0x0', '0x0'] }, row, { ...row, op: 'REVERT' }],
+    });
+    assert.match(text, /\[Return\] 0x\n/);
+    assert.ok(text.includes('0xab' + '00'.repeat(65535) + '… [truncated, showing 65536 of 65537 bytes]'));
+    assert.match(text, /\[Reverted\] 0x… \[truncated, showing 0 of 65537 bytes\]/);
+  });
+
   it('uses opcode costs across call depths and includes the final opcode in total gas', () => {
     const memory = `0x${word(1).slice(2)}${word(2).slice(2)}`;
     const text = (Html.prototype as any).createTraceTextView({

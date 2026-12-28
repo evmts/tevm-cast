@@ -22,6 +22,27 @@ const alchemyUrls = {
 } satisfies Partial<Record<SupportedNetwork, string>>;
 
 export class Storage {
+  // If browser policy or quota blocks a write, keep this tab's value ahead of any stale saved one.
+  private readonly unsaved = new Map<string, string>();
+
+  private read(key: string): string | null {
+    const value = this.unsaved.get(key);
+    if (value !== undefined) return value;
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  private write(key: string, value: string): void {
+    try {
+      localStorage.setItem(key, value);
+      this.unsaved.delete(key);
+    } catch {
+      this.unsaved.set(key, value);
+    }
+  }
 
   migrateLocalStorage() {
     for (const [network, legacyUrl] of [
@@ -30,14 +51,14 @@ export class Storage {
       ['base', 'https://mainnet.base.org'],
     ] as const) {
       const key = `rpcUrl_${network}`;
-      if (localStorage.getItem(key) === legacyUrl) {
-        localStorage.setItem(key, alchemyUrls[network]);
+      if (this.read(key) === legacyUrl) {
+        this.write(key, alchemyUrls[network]);
       }
     }
   }
 
   public async getStoredUrl(network: SupportedNetwork): Promise<string> {
-    const storedUrl = localStorage.getItem(`rpcUrl_${network}`);
+    const storedUrl = this.read(`rpcUrl_${network}`);
     if (storedUrl) return storedUrl;
     if (network in alchemyUrls) {
       return alchemyUrls[network as keyof typeof alchemyUrls];
@@ -52,11 +73,11 @@ export class Storage {
   }
 
   async setStoredUrl(network: string, url: string): Promise<void> {
-    localStorage.setItem(`rpcUrl_${network}`, url);
+    this.write(`rpcUrl_${network}`, url);
   }
 
   getStoredHistory(): string[] {
-    const storedHistory = localStorage.getItem('commandHistory');
+    const storedHistory = this.read('commandHistory');
     if (storedHistory) {
       try {
         const history: unknown = JSON.parse(storedHistory);
@@ -74,6 +95,6 @@ export class Storage {
 
   setStoredHistory(history: string[]) {
     const limitedHistory = history.slice(-100);
-    localStorage.setItem('commandHistory', JSON.stringify(limitedHistory));
+    this.write('commandHistory', JSON.stringify(limitedHistory));
   }
 }

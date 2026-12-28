@@ -20,6 +20,22 @@ async function run(page: Page, command: string) {
   return page.locator('#output').innerText();
 }
 
+test('shows the initial RPC field and runs local commands without connecting', async ({ page }) => {
+  let requests = 0;
+  await page.route('**/*', route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    requests++;
+    return route.abort();
+  });
+  await page.goto('/');
+  await expect(page.locator('#rpcField')).toBeVisible();
+  await expect(page.locator('#rpcUrl')).not.toHaveValue('');
+  expect(await run(page, 'chain-id --help')).toContain('Usage: cast chain-id');
+  expect(await run(page, 'to-dec 0xff')).toBe('255');
+  expect(await run(page, 'sig "transfer(address,uint256)"')).toBe('0xa9059cbb');
+  expect(requests).toBe(0);
+});
+
 test('opens help offline and runs a command from history by button and keyboard', async ({ page }) => {
   await page.goto('/');
   const input = page.locator('#commandInput');

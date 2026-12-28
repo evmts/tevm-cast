@@ -34,6 +34,35 @@ export class EventListeners {
         const { nodes, storage, html, runner } = this
         const connectionErrorMessage = "Error: Unable to connect to the network. Please check your RPC URL and try again."
         let latestRequestId = 0;
+        let latestOutput = 0;
+
+        const cancelPendingCommand = () => {
+            ++latestOutput;
+            if (html.runButton.disabled) {
+                html.runButton.disabled = false;
+                html.exampleButton.disabled = false;
+                html.renderCommandResult('');
+            }
+        };
+
+        const showRpcUrl = async (network: SupportedNetwork, requestId: number) => {
+            const previous = html.rpcUrlDiv.value;
+            const url = network === 'tevmDefault' ? '' : await storage.getStoredUrl(network);
+            if (requestId !== latestRequestId || html.rpcUrlDiv.value !== previous) return;
+            html.rpcUrlDiv.value = url;
+            html.rpcUrlDiv.style.display = 'block';
+        };
+
+        // The browser does not fire a change event for the initial selection.
+        // Expose its URL immediately, but keep local commands usable offline.
+        const initial = html.networkSelect.value as SupportedNetwork;
+        if (initial) {
+            nodes.network = initial;
+            html.rpcField.hidden = initial === 'tevmDefault';
+            void showRpcUrl(initial, latestRequestId).catch(() => {
+                if (latestRequestId === 0) html.networkStatus.textContent = 'Connection failed';
+            });
+        }
 
         const updateNetworkInfo = async (node: TevmNode, requestId: number) => {
             const [chainId, block] = await Promise.all([
@@ -63,6 +92,8 @@ export class EventListeners {
          */
         html.networkSelect.addEventListener('change', async function onNetworkSelect() {
             const requestId = ++latestRequestId;
+            cancelPendingCommand();
+            const output = latestOutput;
             const newNetwork = html.networkSelect.value as SupportedNetwork;
             nodes.network = newNetwork;
             html.networkInfo.style.display = 'none';
@@ -75,15 +106,15 @@ export class EventListeners {
             }
 
             try {
-                const url = newNetwork === 'tevmDefault' ? '' : await storage.getStoredUrl(newNetwork);
+                await showRpcUrl(newNetwork, requestId);
                 if (requestId !== latestRequestId) return;
-                html.rpcUrlDiv.value = url;
-                html.rpcUrlDiv.style.display = 'block';
+                const selectedUrl = html.rpcUrlDiv.value;
                 const { node } = await nodes[newNetwork]();
-                await node.ready();
                 if (requestId !== latestRequestId) {
                     return;
                 }
+                // A pending edit may have committed while this selection waited for the node.
+                if (html.rpcUrlDiv.value === selectedUrl) await showRpcUrl(newNetwork, requestId);
                 await updateNetworkInfo(node, requestId);
             } catch {
                 if (requestId !== latestRequestId) {
@@ -92,7 +123,7 @@ export class EventListeners {
                 nodes.clearNode(newNetwork);
                 html.networkInfo.style.display = 'none';
                 html.networkStatus.textContent = 'Connection failed';
-                html.renderCommandResult(connectionErrorMessage);
+                if (output === latestOutput) html.renderCommandResult(connectionErrorMessage);
             }
         });
 
@@ -102,6 +133,7 @@ export class EventListeners {
          */
         html.rpcUrlDiv.addEventListener('blur', async function onRpcUrlChange() {
             const requestId = ++latestRequestId;
+            const output = latestOutput;
             const newUrl = html.rpcUrlDiv.value.trim();
             const currentNetwork = nodes.network;
             try {
@@ -118,7 +150,7 @@ export class EventListeners {
                 if (requestId !== latestRequestId) return;
                 html.rpcUrlDiv.value = storedUrl;
                 html.networkStatus.textContent = 'Connection failed';
-                html.renderCommandResult(connectionErrorMessage);
+                if (output === latestOutput) html.renderCommandResult(connectionErrorMessage);
             }
         });
 
@@ -131,10 +163,13 @@ export class EventListeners {
 
         // Usage help does not need an RPC connection.
         html.helpIcon.addEventListener('click', () => {
+            cancelPendingCommand();
             html.renderCommandResult(HelpText.help);
         });
 
         html.runButton.addEventListener('click', async () => {
+            const output = ++latestOutput;
+            const current = () => output === latestOutput;
             const input = html.commandInput.value.trim().replace(/^Cast\b/, 'cast');
             const command = input.startsWith('cast') ? input : `cast ${input}`.trim();
             const history = storage.getStoredHistory().filter(entry => entry !== command);
@@ -150,14 +185,28 @@ export class EventListeners {
             html.renderCommandLoading();
             html.runButton.disabled = true;
             html.exampleButton.disabled = true;
+            const network = nodes.network;
+            const connect = async () => {
+                try {
+                    const { node } = await nodes[network]();
+                    if (current() && html.networkStatus.textContent !== 'Connected') {
+                        await updateNetworkInfo(node, latestRequestId);
+                    }
+                    if (current()) return node;
+                } catch {
+                    if (current()) html.networkStatus.textContent = 'Connection failed';
+                }
+                throw new Error(connectionErrorMessage.slice('Error: '.length));
+            };
             try {
-                const { node } = await nodes[nodes.network]();
-                await runner.runCommand(node, command);
+                await runner.runCommand(connect, command, current);
             } catch {
-                html.renderCommandResult(connectionErrorMessage);
+                if (current()) html.renderCommandResult(connectionErrorMessage);
             } finally {
-                html.runButton.disabled = false;
-                html.exampleButton.disabled = false;
+                if (current()) {
+                    html.runButton.disabled = false;
+                    html.exampleButton.disabled = false;
+                }
             }
         });
 

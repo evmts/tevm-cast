@@ -174,6 +174,11 @@ export class Html {
       container.scrollTo(0, 0);
     };
     select('Formatted');
+    if (trace.truncated) {
+      const notice = document.createElement('p');
+      notice.textContent = 'Trace truncated at the snapshot limit. Gas and return data reflect the full execution.';
+      views.appendChild(notice);
+    }
     this.traceOutput.replaceChildren(views, container);
   };
 
@@ -204,6 +209,8 @@ export class Html {
 
   private createTraceTextView(trace: Trace): string {
     let output = 'Traces:\n';
+    // Unwritten memory is zero. Bound the padding across all RETURN and REVERT instructions.
+    let remainingBytes = 64 * 1024;
 
     trace.structLogs.forEach(log => {
       const indent = '  '.repeat(log.depth);
@@ -211,7 +218,9 @@ export class Html {
         const prefix = log.depth > 0 ? '├─ ' : '';
         output += `${indent}${prefix}[${log.gasCost}] ${log.op} ${log.stack?.at(-2) ?? ''}\n`;
       } else if (log.op === 'RETURN' || log.op === 'REVERT') {
-        output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${this.readReturnData(log)}\n`;
+        const { text, shown } = this.readReturnData(log, remainingBytes);
+        remainingBytes -= shown;
+        output += `${indent}  └─ ← ${log.op === 'REVERT' ? '[Reverted]' : '[Return]'} ${text}\n`;
       }
     });
 
@@ -219,12 +228,13 @@ export class Html {
   }
 
   /** RETURN and REVERT take a memory offset and size from the stack, not the data itself */
-  private readReturnData(log: StructLog): string {
+  private readReturnData(log: StructLog, remainingBytes: number) {
     const offset = Number(log.stack?.at(-1) ?? 0);
-    const size = Number(log.stack?.at(-2) ?? 0);
-    const data = String(log.memory ?? '0x').slice(2 + offset * 2, 2 + (offset + size) * 2);
-    // Memory past the last write is zero. Cap the padding because a failing opcode can request any size.
-    return `0x${data.padEnd(Math.min(size, 0x10000) * 2, '0')}`;
+    const size = BigInt(log.stack?.at(-2) ?? 0);
+    const shown = Math.min(Number(size), remainingBytes);
+    const data = log.memory.slice(2 + offset * 2, 2 + (offset + shown) * 2);
+    const suffix = size > shown ? `… [truncated, showing ${shown} of ${size} bytes]` : '';
+    return { text: `0x${data.padEnd(shown * 2, '0')}${suffix}`, shown };
   }
 
   private formatMemory(memory: string): string {

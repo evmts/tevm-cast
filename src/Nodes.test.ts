@@ -58,6 +58,20 @@ describe('Nodes under concurrent use', () => {
     assert.equal((await retried).node, connections[1].node);
   });
 
+  it('shares initialization failures without caching a node that never became ready', async () => {
+    const first = assert.rejects(nodes.custom(), /initialization failed/);
+    const second = assert.rejects(nodes.custom(), /initialization failed/);
+    const attempt = await connection(0);
+    attempt.node.ready = async () => { throw new Error('initialization failed'); };
+    attempt.succeed();
+    await Promise.all([first, second]);
+    assert.equal(nodes.getCachedNode('custom'), undefined);
+
+    const next = nodes.custom();
+    (await connection(1)).succeed();
+    assert.equal((await next).node, connections[1].node);
+  });
+
   it('keeps the new RPC node when an older connection finishes later', async () => {
     const stale = nodes.custom();
     const old = await connection(0);
@@ -133,7 +147,7 @@ describe('Nodes under concurrent use', () => {
         runButton: { addEventListener },
       };
       const targets: unknown[] = [];
-      const runner = { runCommand: (node: unknown) => targets.push(node) };
+      const runner = { runCommand: async (connect: () => Promise<unknown>) => targets.push(await connect()) };
       new EventListeners(nodes, storage, html as any, runner as any).addEventListeners();
 
       const edit = handlers.blur();

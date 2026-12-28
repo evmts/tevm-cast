@@ -1,9 +1,30 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { it } from 'node:test';
 import { LazyTevm, type CommonNetwork } from './LazyTevm';
 import { Nodes } from './Nodes';
 import { Storage } from './Storage';
+
+it('regenerates the named common exports as ES modules without changing their names', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'cast-networks-'));
+  try {
+    const source = new URL('./networks/', import.meta.url);
+    const script = join(directory, '__generate__.ts');
+    writeFileSync(join(directory, 'package.json'), '{"type":"module"}');
+    copyFileSync(new URL('__generate__.ts', source), script);
+    execFileSync('node', [script]);
+    // Ape uses a custom chain definition instead of a named export.
+    const generated = readdirSync(source).filter(name => !['__generate__.ts', 'ape.ts'].includes(name));
+    for (const name of generated) {
+      assert.equal(readFileSync(join(directory, name), 'utf8'), readFileSync(new URL(name, source), 'utf8'), name);
+    }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
 
 it('loads distinct chain metadata and usable default URL formats without connecting', async () => {
   // A handler can exist even when its lazy module or named export is wrong.

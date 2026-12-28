@@ -29,6 +29,20 @@ Commands:
   send                   Simulate a transaction on the local fork
   *sig                   Get the selector for a function [aliases: s] (New feature!)
   storage                Get the raw value of a contract's storage slot [aliases: st]
+  to-ascii               Decode ASCII bytes [aliases: tas, 2as]
+  to-base                Convert between bases 2 through 36 [aliases: tr, 2r]
+  to-bytes32             Right-pad bytes to 32 bytes [aliases: tb, 2b]
+  to-check-sum-address   Checksum an address [aliases: ta, 2a]
+  to-dec                 Convert a number to decimal [aliases: td, 2d]
+  to-fixed-point         Shift the decimal point left [aliases: tf, 2f]
+  to-hex                 Convert a number to hex [aliases: th, 2h]
+  to-hexdata             Normalize hex data [aliases: thd, 2hd]
+  to-int256              Encode a signed 256-bit word [aliases: ti, 2i]
+  to-rlp                 RLP encode bytes or a list of byte strings
+  to-uint256             Encode an unsigned 256-bit word [aliases: tu, 2u]
+  to-unit                Convert ether to ether, gwei or wei [aliases: tun, 2un]
+  to-utf8                Decode UTF-8 bytes [aliases: tu8, 2u8]
+  to-wei                 Convert ether to wei [aliases: tw, 2w]
 
 
 Open an issue if you would like more functionality added
@@ -134,7 +148,8 @@ Options:
           The gas limit for the transaction
 
       --gas-price <GAS_PRICE>
-          The gas price for the transaction (in wei)
+          Gas price in wei. For an impersonated transaction, this caps the total fee per gas
+          with a maximum priority fee of 2 gwei.
 
       --block <BLOCK>
           The block height to query at.
@@ -231,7 +246,7 @@ Options:
 
 Transaction options:
   --gas-limit <GAS_LIMIT>           Gas limit for the transaction
-  --gas-price <PRICE>               Gas price for the transaction
+  --gas-price <PRICE>               Maximum fee per gas in wei (priority fee capped at 2 gwei)
   --value <VALUE>                   Ether to send in the transaction (in wei)
   --nonce <NONCE>                   Nonce for the transaction
   --trace                           Print a full trace of the transaction
@@ -351,7 +366,7 @@ Transaction options:
     [TOPICS_OR_ARGS]...  If used with a signature, the indexed fields of the event to filter by. Otherwise, the remaining topics of the filter
   
   Options:
-        --from-block <FROM_BLOCK>  The block height to start query at (defaults to fork block)
+        --from-block <FROM_BLOCK>  Start block (defaults to the fork block or local genesis)
         --to-block <TO_BLOCK>      The block height to stop query at (defaults to latest)
         --address <ADDRESS>        The contract address to filter on
     -h, --help                     Print help`;
@@ -393,8 +408,8 @@ Transaction options:
     
     Arguments:
       <VALUE>      The value to convert
-      <FROM_BASE>  The base to convert from
-      <TO_BASE>    The base to convert to
+      <FROM_BASE>  The input base from 2 to 36
+      <TO_BASE>    The output base from 2 to 36
     
     Options:
       -h, --help  Print help

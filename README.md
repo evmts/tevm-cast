@@ -34,8 +34,13 @@ It's goal is:
 3. Click the "Run" button or press Enter to execute the command.
 4. View the output in the result area below.
 
-Commands wait for the latest RPC URL edit to finish. Clear the field or restore the saved URL to cancel a pending change and keep your current fork. If the connection fails, the previous URL stays active.
+Help and local commands such as `cast sig` work without an RPC connection. The first network query connects to the selected network. Network queries wait for the latest RPC URL edit to finish. Clear the field or restore the saved URL to cancel a pending change and keep your current fork. If the connection fails, the previous URL stays active.
 If saved command history is unreadable or contains invalid entries, the app resets it to `cast --help` on startup.
+If the browser blocks storage, the current tab keeps history and RPC edits in memory.
+
+For simulated transactions, `--gas-price` sets the maximum fee per gas in wei. The priority fee is capped at 2 gwei. Resending an identical transaction with the same explicit nonce on the same node preserves the original receipt and reports an error.
+
+The trace panel stores up to 10,000 steps and 4 MiB of stack and memory snapshots. A notice identifies partial traces. The VM still runs to completion. The text view displays up to 64 KiB of return and revert data across all steps and labels partial values.
 
 ## Technical Stack
 

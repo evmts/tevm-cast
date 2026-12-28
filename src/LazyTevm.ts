@@ -62,12 +62,15 @@ export type CommonNetwork = Exclude<SupportedNetwork, "custom">;
  */
 export class LazyTevm {
   public static eagerlyLoad = async () => {
-    this.getCommon('mainnet')
-    this.getCommon('base')
-    this.getCommon('arbitrum')
-    this.getCommon('optimism')
-    this.getCommon('polygon')
-    this.createTevmNode({})
+    // Warm the chunks without starting an unused VM. A failed preload is optional.
+    await Promise.allSettled([
+      this.getCommon('mainnet'),
+      this.getCommon('base'),
+      this.getCommon('arbitrum'),
+      this.getCommon('optimism'),
+      this.getCommon('polygon'),
+      import('./lazy/createTevmNode'),
+    ])
   }
 
   private static commonMap: Record<CommonNetwork, () => Promise<Common>> = {
