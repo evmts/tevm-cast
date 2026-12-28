@@ -29,6 +29,21 @@ const sources = assets
 	.map(({ path, bytes }) => ({ path, text: bytes.toString('utf8') }))
 if (!sources.some(({ text }) => text.trim())) throw new Error(`No JavaScript in ${root}`)
 
+// A stale lazy chunk must not stand in for the Vite entry referenced by index.html.
+const index = readFileSync(join(root, 'index.html'), 'utf8')
+const scripts = index.match(/<script\b[^>]*>/gi) ?? []
+const modules = scripts.filter((tag) => /\btype=["']module["']/i.test(tag))
+const paths = new Set(sources.filter(({ text }) => text.trim()).map(({ path }) => path))
+if (!modules.length) throw new Error('No module entry in index.html')
+for (const tag of modules) {
+	const src = tag.match(/\bsrc=["']([^"']+)["']/i)?.[1]
+	if (!src) throw new Error('Missing module src in index.html')
+	const url = new URL(src, 'https://build.invalid/')
+	if (url.origin !== 'https://build.invalid' || !paths.has(join(root, decodeURIComponent(url.pathname)))) {
+		throw new Error(`Missing or empty module in ${root}: ${src}`)
+	}
+}
+
 // Unique source strings prevent V8 from reusing compilation results between rounds.
 function measure(round) {
 	const inputs = sources.map(({ text }) => `${text}\n// benchmark round ${round}\n`)
