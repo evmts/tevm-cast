@@ -106,3 +106,9 @@ Start with [CommandRunner.ts](./src/CommandRunner.ts), update [HelpText.ts](./sr
 ## License
 
 This project is open source and available under the [MIT License](LICENSE).
+
+## Tested behavior
+
+The [command sessions](src/CommandSessions.test.ts) run against local in-memory accounts. The [parser](src/CliParser.test.ts) and [command language tests](src/CommandLanguage.test.ts) also cover quoted arguments, aliases and tuple arrays.
+
+Run `bun test src/CliParser.test.ts src/CommandLanguage.test.ts src/CommandSessions.test.ts` after setup. When changing these tests, update this guide in the same change. [How the check works](https://github.com/smithersai/action/blob/2c1ef951d3fdb397325333f7c3a26429e5a315af/docs/impact.md)

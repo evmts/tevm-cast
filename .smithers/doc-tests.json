@@ -1,0 +1,7 @@
+{
+  "README.md": [
+    "src/CliParser.test.ts",
+    "src/CommandLanguage.test.ts",
+    "src/CommandSessions.test.ts"
+  ]
+}
