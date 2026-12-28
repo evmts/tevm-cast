@@ -35,10 +35,12 @@ export class EventListeners {
         const connectionErrorMessage = "Error: Unable to connect to the network. Please check your RPC URL and try again."
         let latestRequestId = 0;
         let latestOutput = 0;
+        let outputNode: TevmNode | undefined;
 
         const cancelPendingCommand = () => {
             ++latestOutput;
-            if (html.runButton.disabled) {
+            if (html.runButton.disabled || outputNode) {
+                outputNode = undefined;
                 html.runButton.disabled = false;
                 html.exampleButton.disabled = false;
                 html.renderCommandResult('');
@@ -133,8 +135,9 @@ export class EventListeners {
          */
         html.rpcUrlDiv.addEventListener('blur', async function onRpcUrlChange() {
             const requestId = ++latestRequestId;
+            const draft = html.rpcUrlDiv.value;
+            const newUrl = draft.trim();
             const output = latestOutput;
-            const newUrl = html.rpcUrlDiv.value.trim();
             const currentNetwork = nodes.network;
             try {
                 html.networkStatus.textContent = 'Connecting…';
@@ -142,13 +145,15 @@ export class EventListeners {
                 if (requestId !== latestRequestId) return;
                 const url = newUrl || await storage.getStoredUrl(currentNetwork);
                 if (requestId !== latestRequestId) return;
-                html.rpcUrlDiv.value = url;
+                // A query queued behind the edit will use the new node and can still render.
+                if (outputNode && outputNode !== node) cancelPendingCommand();
+                if (html.rpcUrlDiv.value === draft) html.rpcUrlDiv.value = url;
                 await updateNetworkInfo(node, requestId);
             } catch {
                 if (requestId !== latestRequestId) return;
                 const storedUrl = await storage.getStoredUrl(currentNetwork);
                 if (requestId !== latestRequestId) return;
-                html.rpcUrlDiv.value = storedUrl;
+                if (html.rpcUrlDiv.value === draft) html.rpcUrlDiv.value = storedUrl;
                 html.networkStatus.textContent = 'Connection failed';
                 if (output === latestOutput) html.renderCommandResult(connectionErrorMessage);
             }
@@ -169,6 +174,7 @@ export class EventListeners {
 
         html.runButton.addEventListener('click', async () => {
             const output = ++latestOutput;
+            outputNode = undefined;
             const current = () => output === latestOutput;
             const input = html.commandInput.value.trim().replace(/^Cast\b/, 'cast');
             const command = input.startsWith('cast') ? input : `cast ${input}`.trim();
@@ -188,9 +194,11 @@ export class EventListeners {
             const network = nodes.network;
             const connect = async () => {
                 try {
+                    const requestId = latestRequestId;
                     const { node } = await nodes[network]();
+                    if (current()) outputNode = node;
                     if (current() && html.networkStatus.textContent !== 'Connected') {
-                        await updateNetworkInfo(node, latestRequestId);
+                        await updateNetworkInfo(node, requestId);
                     }
                     if (current()) return node;
                 } catch {

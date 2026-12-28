@@ -160,3 +160,69 @@ it('does not replace new help with an older connection error', async () => {
   assert.equal(html.networkStatus.textContent, 'Connection failed');
   assert.match(html.output.textContent, /Usage: cast <COMMAND>/);
 });
+
+for (const succeeds of [true, false]) {
+  it(`keeps a newer draft when the previous RPC edit ${succeeds ? 'connects' : 'fails'}`, async () => {
+    const { html, nodes } = fixture();
+    await html.networkSelect.fire('change');
+    const first = Promise.withResolvers<void>();
+    const apply = nodes.updateRpcUrl;
+    const submitted: string[] = [];
+    nodes.updateRpcUrl = async (network, url) => {
+      submitted.push(url);
+      if (submitted.length === 1) await first.promise;
+      return apply(network, url);
+    };
+    html.rpcUrlDiv.value = 'https://first.example';
+    const editing = html.rpcUrlDiv.fire('blur');
+    html.rpcUrlDiv.value = ' https://draft.example ';
+    if (succeeds) first.resolve();
+    else first.reject(new Error('offline'));
+    await editing;
+    assert.equal(html.rpcUrlDiv.value, ' https://draft.example ');
+    assert.equal(html.networkStatus.textContent, succeeds ? 'Connected' : 'Connection failed');
+    await html.rpcUrlDiv.fire('blur');
+    assert.deepEqual(submitted, ['https://first.example', 'https://draft.example']);
+    assert.equal(html.rpcUrlDiv.value, 'https://draft.example');
+    assert.equal(html.networkStatus.textContent, 'Connected');
+  });
+}
+
+it('discards an old RPC result after switching endpoints on the same network', async () => {
+  const { html, nodes, node, run } = fixture();
+  await html.networkSelect.fire('change');
+  const vm = await node.getVm();
+  const started = Promise.withResolvers<void>();
+  const slow = Promise.withResolvers<typeof vm>();
+  node.getVm = () => { started.resolve(); return slow.promise; };
+  const oldQuery = run('chain-id');
+  await started.promise;
+
+  const next = { getVm: async () => ({ ...vm, common: { id: 77 } }) } as unknown as TevmNode;
+  nodes.updateRpcUrl = async () => ({ node: next });
+  html.rpcUrlDiv.value = 'https://next.example';
+  await html.rpcUrlDiv.fire('blur');
+  assert.equal(html.runButton.disabled, false);
+  assert.equal(html.exampleButton.disabled, false);
+  assert.equal(html.chainIdCell.textContent, '77');
+  slow.resolve(vm);
+  await oldQuery;
+  assert.equal(html.output.textContent, '');
+  assert.equal(html.runButton.disabled, false);
+});
+
+it('keeps a query started after the RPC edit even if the field blurs again unchanged', async () => {
+  const { html, nodes, node, run } = fixture();
+  await html.networkSelect.fire('change');
+  const ready = Promise.withResolvers<{node: TevmNode}>();
+  nodes.updateRpcUrl = nodes.custom = () => ready.promise;
+  html.rpcUrlDiv.value = 'https://next.example';
+  const editing = html.rpcUrlDiv.fire('blur');
+  const query = run('chain-id');
+  ready.resolve({ node });
+  await editing;
+  await html.rpcUrlDiv.fire('blur');
+  await query;
+  assert.equal(html.output.textContent, '42');
+  assert.equal(html.runButton.disabled, false);
+});
