@@ -1,13 +1,6 @@
 # Tevm Cast Clone
 
-- [Tevm cast website](https://tevm-cast.vercel.app)
-
-Tevm Cast Clone is a web-based Ethereum command-line interface (CLI) emulator similar to [foundry cast](https://book.getfoundry.sh/cast/).
-
-It's goal is:
-
-1. To provide a convenient lightweight peformant interface to do simple ethereum queries in a mobile browser
-2. Show off Tevm features such as network forking and in-browser EVM
+[Open Tevm Cast](https://tevm-cast.vercel.app) to run [Foundry Cast](https://book.getfoundry.sh/cast/)-style commands in a desktop or mobile browser. You can query Ethereum networks or simulate transactions on a fork using Tevm's in-browser EVM.
 
 ![image](https://github.com/user-attachments/assets/652e7c98-1e3f-4672-b8d6-34577f632ef6)
 
@@ -15,7 +8,6 @@ It's goal is:
 
 - Support for multiple Ethereum networks (Mainnet, Optimism, Base). Feel free to add new networks
 - Real-time network information display (Chain ID, Base Fee, Gas Limit, Fork Block)
-- Command history functionality
 - Execution of various Ethereum commands, including:
   - `cast block`
   - `cast receipt`
@@ -25,16 +17,21 @@ It's goal is:
   - `cast code`
   - `cast keccak`
   - And more...
-- Command history and rpc urls saved in local storage
+- Command history and RPC URLs saved in local storage
 
 ## How to Use
 
-1. Select a network from the dropdown menu or enter a custom RPC URL.
-2. Enter a command in the input area (e.g., `cast bn` for block number or `cast age` for the latest block's age in seconds).
-3. Click the "Run" button or press Enter to execute the command.
-4. View the output in the result area below.
+Try a local query without a wallet or a public RPC endpoint.
 
-Help and local commands such as `cast sig` work without an RPC connection. The first network query connects to the selected network. Network queries wait for the latest RPC URL edit to finish. Clear the field or restore the saved URL to cancel a pending change and keep your current fork. If the connection fails, the previous URL stays active.
+1. Select **Tevm local chain** from the network menu and wait for **Connected**.
+2. Type `cast bn` in **Command** and press **Enter** or click **Run**.
+3. Check the output below the command. A fresh local chain returns `0`, its first block number.
+
+If you see a different block number, reload the page and select **Tevm local chain** again. Reloading resets local chain state and keeps saved command history.
+
+To query a fork, select a network or choose **Custom** and enter an RPC URL. Try `cast age` to see the latest block's age in seconds.
+
+Help and local commands such as `cast sig` work without an RPC connection. On startup, the default network connects on the first network query. Changing the network starts a connection immediately. Network queries wait for the latest RPC URL edit to finish. Clear the field or restore the saved URL to cancel a pending change and keep your current fork. If the connection fails, the previous URL stays active.
 If saved command history is unreadable or contains invalid entries, the app resets it to `cast --help` on startup.
 If the browser blocks storage, the current tab keeps history and RPC edits in memory.
 
@@ -44,21 +41,24 @@ The trace panel stores up to 10,000 steps and 4 MiB of stack and memory snapshot
 
 ## Technical Stack
 
-This website is built using just good old fashioned html and vanilla js
-
 - Frontend: HTML, CSS, TypeScript
 - Ethereum Interaction: Tevm library
 - Build Tool: Vite
 
 ## Getting Started
 
-To run this project locally:
+Use Node.js 26.x and pnpm 10.34.10 as specified in [package.json](./package.json). The [workspace overrides](./pnpm-workspace.yaml) pin compatible EVM and viem versions. Other package managers can install an incompatible EVM.
 
-1. Clone the repository
-2. Install dependencies with `pnpm install`. Other package managers ignore the version overrides in `pnpm-workspace.yaml` and install an incompatible EVM.
-3. Start the development server with `pnpm dev`
-4. Open the provided localhost URL in your browser
-5. Run the tests with `bun test`
+```sh
+git clone https://github.com/evmts/tevm-cast.git
+cd tevm-cast
+pnpm install
+pnpm dev
+```
+
+Open the local URL printed by Vite and try the [local query](#how-to-use). Press **Ctrl+C** in the terminal to stop the server.
+
+To run the unit tests, install Bun and run `bun test` from the repository root.
 
 ## Browser and history verification
 
@@ -92,15 +92,16 @@ an independent last-use timestamp model after each command.
 
 Contributions are welcome! Please feel free to submit a Pull Request. Especially looking for contributions to add more cast commands.
 
-#### Adding a new network
+### Adding a new network
 
-1. Add it to local storage https://github.com/evmts/tevm-cast/blob/main/src/Storage.ts#L1
-2. Add to html https://github.com/evmts/tevm-cast/blob/main/index.html#L37
-3. Add a tevm node https://github.com/evmts/tevm-cast/blob/main/src/Nodes.ts#L35
+1. For a named export from `@tevm/common`, add the network to [the generator](./src/networks/__generate__.ts) and run `node src/networks/__generate__.ts`. Include the generated module in your change. For a custom chain definition, follow [ape.ts](./src/networks/ape.ts).
+2. Add the network to `SupportedNetwork` and register its lazy import in [LazyTevm.ts](./src/LazyTevm.ts).
+3. Use the same name for the node method in [Nodes.ts](./src/Nodes.ts) and the option value in [index.html](./index.html). [Storage.ts](./src/Storage.ts) falls back to the chain's default HTTP RPC URL.
+4. Run `bun test src/NetworkCatalog.test.ts` to verify generated exports, chain IDs and default URLs.
 
-#### Adding or updating a command
+### Adding or updating a command
 
-Check [src/CommandRunner.ts](./src/CommandRunner.ts)
+Start with [CommandRunner.ts](./src/CommandRunner.ts), update [HelpText.ts](./src/HelpText.ts) and cover the command in [commands.test.ts](./src/commands.test.ts).
 
 ## License
 
