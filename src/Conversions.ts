@@ -17,7 +17,8 @@ function bytes(input: string): Hex {
 function text(input: string, ascii = false): string {
   const data = hexToBytes(bytes(input));
   if (ascii && data.some(byte => byte > 127)) throw new Error('Expected ASCII bytes');
-  return new TextDecoder('utf-8', { fatal: true }).decode(data);
+  // TextDecoder drops a leading byte order mark unless told to keep it.
+  return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data);
 }
 
 function base(input: string): number {

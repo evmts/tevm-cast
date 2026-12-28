@@ -333,6 +333,8 @@ describe('account and block commands', () => {
     assert.equal(await run(node, 'cast to-rlp 0x80'), '0x8180');
     assert.equal(await run(node, 'cast to-rlp [0x61,0x62]'), '0xc26162');
     assert.equal(await run(node, 'cast to-rlp []'), '0xc0');
+    // A leading byte order mark is data, so it stays in the output.
+    assert.equal(await run(node, 'cast to-utf8 0xefbbbf41'), '\ufeffA');
     for (const command of ['to-base 8 8 10', 'to-wei 0.0000000000000000001', 'to-unit 1 btc',
       'to-ascii 0xff', 'to-utf8 0xff', 'to-uint256 -1', 'to-bytes32 0x1', 'to-hex 1 2', 'to-base 10 1 2']) {
       assert.match(await run(node, `cast ${command}`), /^Error:/, command);
