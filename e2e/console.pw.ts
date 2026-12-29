@@ -161,3 +161,30 @@ test('copies highlighted JSON as plain text on a narrow screen', async ({ contex
   await output.click();
   await expect.poll(readClipboard).toBe('0');
 });
+
+test('reveals and copies an offline conversion by keyboard on a short screen', async ({ context, page, baseURL }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+  await page.setViewportSize({ width: 320, height: 568 });
+  const blocked: string[] = [];
+  await context.route('**/*', route => {
+    const request = route.request();
+    if (request.method() === 'GET' && new URL(request.url()).origin === baseURL) return route.continue();
+    blocked.push(request.url());
+    return route.abort();
+  });
+  await page.goto('/');
+  const expected = (2n ** 256n - 1n).toString();
+  expect(await run(page, 'cast to-dec 0x' + 'f'.repeat(64))).toBe(expected);
+  await expect(page.locator('#output')).toBeInViewport({ ratio: 1 });
+  const input = page.getByLabel('Command', { exact: true });
+  await expect(input).toBeFocused();
+  await expect(input).toBeInViewport({ ratio: 1 });
+  const copy = page.getByRole('button', { name: 'Copy', exact: true });
+  await expect(copy).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press('Tab');
+  await page.keyboard.press('Tab');
+  await expect(copy).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expected);
+  expect(blocked).toEqual([]);
+});

@@ -189,6 +189,7 @@ kbd {
     tab-size: 2;
 }
 #emptyOutput, #skeletonLoader { color: var(--muted); }
+#skeletonLoader { white-space: normal; }
 #output { cursor: copy; }
 #output:focus-visible { outline-offset: -4px; }
 #output[data-error="true"] { color: var(--error); }

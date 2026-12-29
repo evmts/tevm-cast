@@ -63,7 +63,11 @@ export class Html {
     this.emptyOutput.hidden = true;
     this.output.hidden = true;
     this.traceOutput.hidden = true;
-    this.skeletonLoader.hidden = false;
+    // Reveal the result area once per submission, keeping keyboard focus in place.
+    if (this.skeletonLoader.hidden) {
+      this.skeletonLoader.hidden = false;
+      this.skeletonLoader.scrollIntoView({ block: 'nearest' });
+    }
   };
 
   public readonly renderCommandResult = (content: string, trace?: Trace) => {
