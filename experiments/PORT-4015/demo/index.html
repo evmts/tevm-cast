@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cast time-travel trace (experiment)</title>
+<style>
+  :root { color-scheme: dark light; font: 15px/1.5 system-ui, sans-serif }
+  body { max-width: 60rem; margin: auto; padding: 1rem }
+  button, select { font: inherit; min-height: 2.75rem; padding: 0 .9rem }
+  .bar { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .5rem 0 }
+  input[type=range] { width: 100%; height: 2.75rem }
+  pre, table { font: 13px/1.6 ui-monospace, monospace }
+  pre { overflow: auto; max-height: 22rem; white-space: pre-wrap; overflow-wrap: anywhere }
+  table { border-collapse: collapse; width: 100% } th, td { text-align: left; padding: 0 .5rem }
+  tr[aria-current] { outline: 2px solid currentColor }
+  .panes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); gap: 1rem }
+</style>
+</head>
+<body>
+<h1>Cast time-travel trace</h1>
+<div class="bar"><label for="workload">Call</label>
+  <select id="workload"><option value="erc20-revert">router → ERC20 transfer (reverts)</option><option value="loop:100000">100k-step loop</option><option value="loop:1000000">1M-step loop</option><option value="fill:1000">32 KiB memory fill</option></select>
+  <button id="run" type="button">Run</button></div>
+<p id="status" role="status"></p>
+<section id="viewer" aria-label="Execution trace" hidden></section>
+<script type="module" src="./main.ts"></script>
+</body>
+</html>
