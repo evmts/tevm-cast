@@ -166,7 +166,7 @@ export class CLIParser {
     const outputs = rest
       ?.slice(end)
       .trim()
-      .match(/^(?:(?:external|public|view|pure|payable|nonpayable)\b\s*)*(?:returns\s*)?(\(.*\))?$/s);
+      .match(/^(?:(?:external|public|view|pure|payable|nonpayable)\b\s*)*(?:(?:returns\s*)?(\(.*\)))?$/s);
     if (!name || !outputs || depth !== 0) throw new Error(`Invalid function signature: ${signature}`);
     const returns = outputs[1] && !/^\(\s*\)$/.test(outputs[1]) ? ` returns ${outputs[1]}` : '';
     return parseAbiItem(`function ${name}${rest.slice(0, end)}${returns}` as string) as AbiFunction;

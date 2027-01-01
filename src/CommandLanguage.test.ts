@@ -119,6 +119,11 @@ describe('ABI and block selectors', () => {
     ));
   it('treats explicit empty return parentheses as no outputs', () =>
     assert.deepEqual(cli.parseFunction('clear() returns ()').outputs, []));
+  it('rejects a returns keyword without a list', () => {
+    assert.throws(() => cli.parseFunction('f() returns'), /Invalid function signature/);
+    assert.throws(() => cli.parseFunction('f() view returns'), /Invalid function signature/);
+    assert.equal(cli.parseFunction('f() view').name, 'f');
+  });
   it('rejects a missing function name', () =>
     assert.throws(() => cli.parseFunction('(uint256)'), /Invalid function signature/));
   it('rejects an unclosed tuple argument', () =>
